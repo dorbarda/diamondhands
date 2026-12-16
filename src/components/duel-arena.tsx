@@ -1,0 +1,1038 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Check,
+  Copy,
+  Download,
+  Flame,
+  Loader2,
+  RotateCcw,
+  Share2,
+  SkipForward,
+  Swords,
+} from "lucide-react";
+import { Navbar } from "@/components/navbar";
+import { useApp } from "@/components/app-provider";
+import { DualRaceChart, type RacePoint } from "@/components/dual-race-chart";
+import { TickerPicker } from "@/components/ticker-picker";
+import { countryCodeToFlag, getCountryInfo } from "@/lib/countries";
+import { getPriceSourceBadge } from "@/lib/market-hours";
+import {
+  ACHIEVEMENTS,
+  computeBpsSpread,
+  formatReturnPct,
+  TIMEFRAME_CONFIG,
+} from "@/lib/scoring";
+import { formatShareText, renderMatchCardDataUrl } from "@/lib/share";
+import { playSound } from "@/lib/sound";
+import type { Direction, DuelView, ReactionEvent } from "@/lib/types";
+import { formatAssetPrice, getUniverseForSource } from "@/lib/universe";
+
+const REACTIONS = ["🔥", "🚀", "💀", "😅", "👏"];
+
+interface FloatingEmoji {
+  id: string;
+  emoji: string;
+  fromMe: boolean;
+  leftPct: number;
+}
+
+function formatCountdown(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSec = Math.ceil(clamped / 1000);
+  if (totalSec >= 3600) {
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+  }
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function DuelArena({ duelId }: { duelId: string }) {
+  const router = useRouter();
+  const { theme, soundEnabled, refreshSession } = useApp();
+
+  const [duel, setDuel] = useState<DuelView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Picking controls
+  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+  const [direction, setDirection] = useState<Direction>("up");
+  const [submittingPick, setSubmittingPick] = useState(false);
+
+  // Live race state
+  const [myLivePrice, setMyLivePrice] = useState<number | null>(null);
+  const [oppLivePrice, setOppLivePrice] = useState<number | null>(null);
+  const [myLiveRet, setMyLiveRet] = useState<number>(0);
+  const [oppLiveRet, setOppLiveRet] = useState<number>(0);
+  const [racePoints, setRacePoints] = useState<RacePoint[]>([]);
+
+  // Reactions & UI actions
+  const [floating, setFloating] = useState<FloatingEmoji[]>([]);
+  const [copiedRecap, setCopiedRecap] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [findingNext, setFindingNext] = useState(false);
+  const [rematching, setRematching] = useState(false);
+
+  const settledSoundPlayedRef = useRef(false);
+  const settlingRef = useRef(false);
+  const lastTickSecRef = useRef<number | null>(null);
+  const myPlayerIdRef = useRef<string | null>(null);
+
+  const fetchDuel = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/duels/${encodeURIComponent(duelId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        setError("Duel not found.");
+        return;
+      }
+      const data = (await res.json()) as { duel?: DuelView };
+      if (!data.duel) return;
+
+      const serverTime = new Date(data.duel.serverNow).getTime();
+      setClockOffsetMs(serverTime - Date.now());
+      myPlayerIdRef.current = data.duel.me?.id ?? null;
+      setDuel(data.duel);
+
+      if (data.duel.status === "settled" && !settledSoundPlayedRef.current) {
+        settledSoundPlayedRef.current = true;
+        if (data.duel.winnerRole === "me") playSound("win", soundEnabled);
+        else if (data.duel.winnerRole === "opponent") playSound("loss", soundEnabled);
+        else playSound("draw", soundEnabled);
+        void refreshSession();
+      }
+    } catch {
+      // retry next tick
+    }
+  }, [duelId, refreshSession, soundEnabled]);
+
+  // Initial load + SSE realtime stream
+  useEffect(() => {
+    let active = true;
+    settledSoundPlayedRef.current = false;
+    settlingRef.current = false;
+    Promise.resolve().then(() => {
+      if (active) void fetchDuel();
+    });
+
+    const es = new EventSource(`/api/events?duelId=${encodeURIComponent(duelId)}`);
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as {
+          type?: string;
+          reaction?: ReactionEvent;
+        };
+        if (msg.type === "duel_updated") {
+          void fetchDuel();
+        } else if (msg.type === "reaction" && msg.reaction) {
+          const r = msg.reaction;
+          playSound("reaction", soundEnabled);
+          setFloating((prev) => [
+            ...prev.slice(-10),
+            {
+              id: r.id,
+              emoji: r.emoji,
+              fromMe: myPlayerIdRef.current === r.fromPlayerId,
+              leftPct: 18 + Math.random() * 64,
+            },
+          ]);
+          setTimeout(() => {
+            setFloating((prev) => prev.filter((item) => item.id !== r.id));
+          }, 1600);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    return () => {
+      active = false;
+      es.close();
+    };
+  }, [duelId, fetchDuel, soundEnabled]);
+
+  const effectiveSymbol = useMemo(() => {
+    if (selectedSymbol) return selectedSymbol;
+    if (!duel) return null;
+    if (duel.myPick.symbol) return duel.myPick.symbol;
+    return getUniverseForSource(duel.priceSource)[0]?.symbol ?? null;
+  }, [selectedSymbol, duel]);
+
+  // Smooth 150ms local clock synced with server time
+  useEffect(() => {
+    const id = setInterval(() => {
+      setNowMs(Date.now() + clockOffsetMs);
+    }, 150);
+    return () => clearInterval(id);
+  }, [clockOffsetMs]);
+
+  // Poll duel state during picking/clash/waiting_invite so timers always transition cleanly
+  useEffect(() => {
+    if (!duel) return;
+    if (
+      duel.status === "waiting_invite" ||
+      duel.status === "picking" ||
+      duel.status === "clash"
+    ) {
+      const id = setInterval(() => {
+        void fetchDuel();
+      }, 1000);
+      return () => clearInterval(id);
+    }
+  }, [duel, fetchDuel]);
+
+  // Live price polling while status === 'live'
+  useEffect(() => {
+    if (!duel || duel.status !== "live") return;
+    const startMs = duel.startedAt ? new Date(duel.startedAt).getTime() : Date.now();
+    const endMs = duel.endsAt ? new Date(duel.endsAt).getTime() : startMs + 30_000;
+    const duration = Math.max(1000, endMs - startMs);
+
+    const pollPrice = async () => {
+      const currentServerMs = Date.now() + clockOffsetMs;
+      if (currentServerMs < startMs) return; // Still in 2s reveal
+
+      try {
+        const res = await fetch(
+          `/api/prices/live?duelId=${encodeURIComponent(duel.id)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const tick = (await res.json()) as {
+          status?: string;
+          serverNow: number;
+          myPrice: number;
+          myReturnPct: number;
+          opponentPrice: number;
+          opponentReturnPct: number;
+        };
+
+        setMyLivePrice(tick.myPrice);
+        setOppLivePrice(tick.opponentPrice);
+        setMyLiveRet(tick.myReturnPct);
+        setOppLiveRet(tick.opponentReturnPct);
+
+        const progress = Math.max(0, Math.min(1, (tick.serverNow - startMs) / duration));
+        setRacePoints((prev) => {
+          const base = prev.length === 0 ? [{ t: 0, myRet: 0, oppRet: 0 }] : prev;
+          return [
+            ...base.slice(-140),
+            { t: progress, myRet: tick.myReturnPct, oppRet: tick.opponentReturnPct },
+          ];
+        });
+
+        if (tick.status === "settled") {
+          void fetchDuel();
+        }
+      } catch {
+        // retry next tick
+      }
+    };
+
+    void pollPrice();
+    const pollMs = duel.timeframe === "30s" || duel.timeframe === "1m" ? 650 : 3000;
+    const interval = setInterval(() => {
+      void pollPrice();
+    }, pollMs);
+
+    return () => clearInterval(interval);
+  }, [duel, clockOffsetMs, fetchDuel]);
+
+  // Trigger authoritative settlement right at 00:00 + soft tick sound in final 3s
+  useEffect(() => {
+    if (!duel || duel.status !== "live" || !duel.endsAt) return;
+    const endMs = new Date(duel.endsAt).getTime();
+    const remaining = endMs - nowMs;
+
+    if (duel.timeframe === "30s" || duel.timeframe === "1m") {
+      const sec = Math.ceil(remaining / 1000);
+      if (sec >= 1 && sec <= 3 && lastTickSecRef.current !== sec) {
+        lastTickSecRef.current = sec;
+        playSound("tick", soundEnabled);
+      }
+    }
+
+    if (remaining <= 0 && !settlingRef.current) {
+      settlingRef.current = true;
+      fetch(`/api/duels/${encodeURIComponent(duel.id)}/settle`, { method: "POST" })
+        .then(() => fetchDuel())
+        .finally(() => {
+          setTimeout(() => {
+            settlingRef.current = false;
+          }, 1200);
+        });
+    }
+  }, [duel, nowMs, fetchDuel, soundEnabled]);
+
+  const handleLockPick = async () => {
+    if (!duel || !effectiveSymbol) return;
+    setSubmittingPick(true);
+    try {
+      const res = await fetch(`/api/duels/${encodeURIComponent(duel.id)}/pick`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: effectiveSymbol, direction }),
+      });
+      if (res.ok) {
+        playSound("lock", soundEnabled);
+        const data = (await res.json()) as { duel?: DuelView };
+        if (data.duel) setDuel(data.duel);
+      }
+    } finally {
+      setSubmittingPick(false);
+    }
+  };
+
+  const handleReaction = async (emoji: string) => {
+    if (!duel) return;
+    await fetch(`/api/duels/${encodeURIComponent(duel.id)}/react`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ emoji }),
+    }).catch(() => {});
+  };
+
+  const handleNextStranger = useCallback(async () => {
+    if (!duel || findingNext) return;
+    if (duel.timeframe === "1h" || duel.timeframe === "1d") {
+      router.push("/");
+      return;
+    }
+    setFindingNext(true);
+    try {
+      const joinRes = await fetch("/api/matchmaking/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timeframe: duel.timeframe,
+          marketMode: duel.marketMode,
+        }),
+      });
+      const joinData = (await joinRes.json()) as {
+        matched?: boolean;
+        queueId?: string;
+        duelId?: string | null;
+      };
+      if (joinData.matched && joinData.duelId) {
+        playSound("match", soundEnabled);
+        router.push(`/duel/${joinData.duelId}`);
+        return;
+      }
+      if (joinData.queueId) {
+        // Quick 1.8s wait for another human before instant fallback
+        setTimeout(async () => {
+          const fbRes = await fetch("/api/matchmaking/fallback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ queueId: joinData.queueId }),
+          });
+          const fb = (await fbRes.json()) as { duelId?: string };
+          if (fb.duelId) {
+            playSound("match", soundEnabled);
+            router.push(`/duel/${fb.duelId}`);
+          } else {
+            setFindingNext(false);
+          }
+        }, 1800);
+      } else {
+        setFindingNext(false);
+      }
+    } catch {
+      setFindingNext(false);
+    }
+  }, [duel, findingNext, router, soundEnabled]);
+
+  const handleRematch = async () => {
+    if (!duel || rematching) return;
+    setRematching(true);
+    try {
+      const res = await fetch(`/api/duels/${encodeURIComponent(duel.id)}/rematch`, {
+        method: "POST",
+      });
+      const data = (await res.json()) as { duelId?: string };
+      if (data.duelId) {
+        playSound("match", soundEnabled);
+        router.push(`/duel/${data.duelId}`);
+      } else {
+        setRematching(false);
+      }
+    } catch {
+      setRematching(false);
+    }
+  };
+
+  // Keyboard shortcut: Esc after settlement jumps to Next Stranger
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && duel?.status === "settled") {
+        void handleNextStranger();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [duel?.status, handleNextStranger]);
+
+  const sharePayload = useMemo(() => {
+    if (!duel || duel.status !== "settled" || !duel.myPick.symbol || !duel.opponentPick.symbol) {
+      return null;
+    }
+    return {
+      timeframe: duel.timeframe,
+      myCountry: duel.me?.countryCode ?? "US",
+      mySymbol: duel.myPick.symbol,
+      myDirection: duel.myPick.direction ?? ("up" as Direction),
+      myReturnPct: duel.myPick.returnPct ?? 0,
+      oppCountry: duel.opponent?.countryCode ?? "US",
+      oppSymbol: duel.opponentPick.symbol,
+      oppDirection: duel.opponentPick.direction ?? ("up" as Direction),
+      oppReturnPct: duel.opponentPick.returnPct ?? 0,
+      outcome: duel.winnerRole ?? ("draw" as const),
+      pointsDelta: duel.pointsDelta,
+      streak: duel.me?.currentStreak ?? 0,
+    };
+  }, [duel]);
+
+  const handleCopyRecap = async () => {
+    if (!sharePayload) return;
+    const text = formatShareText({
+      ...sharePayload,
+      inviteUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+    });
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setCopiedRecap(true);
+    setTimeout(() => setCopiedRecap(false), 2000);
+  };
+
+  const handleDownloadCard = () => {
+    if (!sharePayload) return;
+    const dataUrl = renderMatchCardDataUrl(sharePayload);
+    if (!dataUrl) return;
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `twotickers-${sharePayload.mySymbol}-vs-${sharePayload.oppSymbol}.png`;
+    a.click();
+  };
+
+  const copyPrivateLink = async () => {
+    if (!duel?.inviteCode) return;
+    const url = `${window.location.origin}/d/${duel.inviteCode}`;
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  if (error) {
+    return (
+      <div className="relative z-10 flex min-h-dvh flex-col">
+        <Navbar />
+        <main className="mx-auto flex max-w-[520px] flex-1 flex-col items-center justify-center px-5 text-center">
+          <div className="paper-card w-full p-7">
+            <h1 className="text-xl font-bold">{error}</h1>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="btn-gold mt-5"
+            >
+              Back to Lobby
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (!duel) {
+    return (
+      <div className="relative z-10 flex min-h-dvh flex-col">
+        <Navbar />
+        <main className="flex flex-1 items-center justify-center">
+          <div className="flex items-center gap-2.5 text-sm font-semibold text-[var(--muted)]">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Entering duel arena...</span>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const badge = getPriceSourceBadge(duel.priceSource);
+  const startMs = duel.startedAt ? new Date(duel.startedAt).getTime() : 0;
+  const endMs = duel.endsAt ? new Date(duel.endsAt).getTime() : 0;
+  const pickDeadlineMs = duel.pickDeadlineAt ? new Date(duel.pickDeadlineAt).getTime() : 0;
+  const clashDeadlineMs = duel.clashDeadlineAt ? new Date(duel.clashDeadlineAt).getTime() : 0;
+
+  const isRevealPhase = duel.status === "live" && startMs > nowMs;
+  const displayMyRet = duel.status === "settled" ? duel.myPick.returnPct ?? 0 : myLiveRet;
+  const displayOppRet =
+    duel.status === "settled" ? duel.opponentPick.returnPct ?? 0 : oppLiveRet;
+  const bpsSpread = computeBpsSpread(displayMyRet, displayOppRet);
+
+  const timerText =
+    duel.status === "picking"
+      ? `${Math.max(0, Math.ceil((pickDeadlineMs - nowMs) / 1000))}s`
+      : duel.status === "clash"
+        ? `${Math.max(0, Math.ceil((clashDeadlineMs - nowMs) / 1000))}s`
+        : isRevealPhase
+          ? "LOCKED"
+          : duel.status === "live"
+            ? formatCountdown(endMs - nowMs)
+            : duel.status === "settled"
+              ? "FINAL BELL"
+              : "WAITING";
+
+  return (
+    <div className="relative z-10 flex min-h-dvh flex-col">
+      <Navbar />
+
+      <main className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-3 px-4 pb-8 pt-1">
+        {/* Slim Match Status Bar (echoes TwoStrangers chat status header) */}
+        <div className="paper-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+          {/* Left: You */}
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-lg">{countryCodeToFlag(duel.me?.countryCode)}</span>
+            <div className="leading-tight">
+              <div className="font-bold">
+                {duel.me?.handle || "You"}
+                {(duel.me?.currentStreak ?? 0) >= 2 && (
+                  <span className="ml-1 text-xs text-[var(--up)]">
+                    🔥{duel.me?.currentStreak}
+                  </span>
+                )}
+              </div>
+              <div className="tabular text-[11px] text-[var(--muted)]">
+                {duel.me ? `${duel.me.points >= 0 ? "+" : ""}${duel.me.points} pts` : ""}
+              </div>
+            </div>
+          </div>
+
+          {/* Center: Timer + Mode Pill */}
+          <div className="flex flex-col items-center">
+            <span
+              id="arena-timer"
+              className="tabular font-mono-ticker text-lg font-black leading-none tracking-tight"
+            >
+              {timerText}
+            </span>
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--ink-rgb),0.06)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
+              <span>{TIMEFRAME_CONFIG[duel.timeframe].shortLabel}</span>
+              <span>·</span>
+              <span>{badge.shortLabel}</span>
+            </span>
+          </div>
+
+          {/* Right: Stranger */}
+          <div className="flex items-center gap-2 text-right text-sm">
+            <div className="leading-tight">
+              <div className="font-bold">
+                {duel.opponent ? (
+                  <>
+                    {(duel.opponent.currentStreak ?? 0) >= 2 && (
+                      <span className="mr-1 text-xs text-[var(--up)]">
+                        🔥{duel.opponent.currentStreak}
+                      </span>
+                    )}
+                    {duel.opponent.handle}
+                  </>
+                ) : (
+                  "Waiting..."
+                )}
+              </div>
+              <div className="tabular text-[11px] text-[var(--muted)]">
+                {duel.opponent ? getCountryInfo(duel.opponent.countryCode).name : "Invite link"}
+              </div>
+            </div>
+            <span className="text-lg">
+              {duel.opponent ? countryCodeToFlag(duel.opponent.countryCode) : "🌐"}
+            </span>
+          </div>
+        </div>
+
+        {/* STAGE 0: Waiting for Friend Invite */}
+        {duel.status === "waiting_invite" && (
+          <div className="paper-card-dashed animate-rise flex flex-1 flex-col items-center justify-center p-7 text-center">
+            <Swords className="h-9 w-9 text-[var(--ink)]" />
+            <h1 className="mt-3 text-xl font-extrabold">Waiting for your friend...</h1>
+            <p className="mt-1.5 max-w-[38ch] text-sm text-[var(--muted)]">
+              Share this link. The moment they click Accept, the 12-second blind pick starts!
+            </p>
+            {duel.inviteCode && (
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                <code className="font-mono-ticker rounded-xl bg-[rgba(var(--ink-rgb),0.07)] px-4 py-2.5 text-sm font-bold">
+                  {typeof window !== "undefined" ? `${window.location.origin}/d/${duel.inviteCode}` : `/d/${duel.inviteCode}`}
+                </code>
+                <button type="button" onClick={copyPrivateLink} className="btn-gold btn-gold-sm">
+                  {copiedInvite ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span>{copiedInvite ? "Copied!" : "Copy Link"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* STAGE 1: Blind Pick & Clash */}
+        {(duel.status === "picking" || duel.status === "clash") && (
+          <div className="paper-card animate-rise flex flex-col gap-3 p-4 sm:p-5">
+            {duel.status === "clash" ? (
+              <div className="rounded-xl border-2 border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.26)] px-3.5 py-2.5 text-center text-sm font-bold">
+                ⚡ CLASH! You both picked ${duel.myPick.symbol}{" "}
+                {duel.myPick.direction === "up" ? "▲" : "▼"} — switch ticker or flip direction!
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
+                    Blind Pick — Choose your weapon
+                  </h1>
+                  <p className="text-xs text-[var(--muted)]">
+                    Hidden from your opponent until both lock in.
+                  </p>
+                </div>
+                <span
+                  className="rounded-full px-2.5 py-1 text-xs font-bold"
+                  style={{
+                    background: duel.opponentPick.locked
+                      ? "var(--up-bg)"
+                      : "rgba(var(--ink-rgb), 0.06)",
+                    color: duel.opponentPick.locked ? "var(--up)" : "var(--muted)",
+                  }}
+                >
+                  {duel.opponentPick.locked
+                    ? "✓ Stranger locked in"
+                    : "Stranger is picking..."}
+                </span>
+              </div>
+            )}
+
+            {duel.status === "picking" && duel.myPick.locked ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+                <div className="rounded-2xl border-2 border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.22)] px-6 py-4">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                    Your Pick Locked
+                  </div>
+                  <div className="font-mono-ticker mt-1 text-3xl font-black">
+                    ${duel.myPick.symbol} {duel.myPick.direction === "up" ? "▲" : "▼"}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Waiting for stranger to lock in...</span>
+                </div>
+              </div>
+            ) : (
+              <TickerPicker
+                priceSource={duel.priceSource}
+                selectedSymbol={effectiveSymbol}
+                direction={direction}
+                onSelectSymbol={setSelectedSymbol}
+                onChangeDirection={setDirection}
+                onConfirm={handleLockPick}
+                submitting={submittingPick}
+                confirmLabel={
+                  effectiveSymbol
+                    ? `Lock $${effectiveSymbol} ${direction === "up" ? "▲ LONG" : "▼ SHORT"}`
+                    : "Select a ticker"
+                }
+              />
+            )}
+          </div>
+        )}
+
+        {/* STAGE 2: 2-Second Dramatic Reveal */}
+        {isRevealPhase && (
+          <div className="paper-card animate-rise flex flex-1 flex-col items-center justify-center gap-4 p-7 text-center">
+            <span className="rounded-full bg-[rgba(var(--accent-rgb),0.3)] px-3 py-1 text-xs font-extrabold uppercase tracking-widest">
+              Picks Revealed — Starting Bell!
+            </span>
+            <div className="grid w-full max-w-[480px] grid-cols-[1fr_auto_1fr] items-center gap-3">
+              <div className="rounded-2xl border-2 border-[var(--accent-edge)] bg-[var(--bg)] p-4">
+                <div className="text-xs font-bold text-[var(--muted)]">
+                  {countryCodeToFlag(duel.me?.countryCode)} YOU
+                </div>
+                <div className="font-mono-ticker mt-1 text-2xl font-black">
+                  ${duel.myPick.symbol}
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold"
+                  style={{
+                    color: duel.myPick.direction === "up" ? "var(--up)" : "var(--down)",
+                  }}
+                >
+                  {duel.myPick.direction === "up" ? "▲ LONG" : "▼ SHORT"}
+                </div>
+              </div>
+
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[var(--accent-edge)] bg-[var(--accent)] text-xs font-black text-[var(--accent-ink)]">
+                VS
+              </div>
+
+              <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
+                <div className="text-xs font-bold text-[var(--muted)]">
+                  {countryCodeToFlag(duel.opponent?.countryCode)} STRANGER
+                </div>
+                <div className="font-mono-ticker mt-1 text-2xl font-black">
+                  ${duel.opponentPick.symbol}
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold"
+                  style={{
+                    color:
+                      duel.opponentPick.direction === "up" ? "var(--up)" : "var(--down)",
+                  }}
+                >
+                  {duel.opponentPick.direction === "up" ? "▲ LONG" : "▼ SHORT"}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STAGE 3 & 4: Live Dual-Ticker Race & Final Bell Settlement */}
+        {((duel.status === "live" && !isRevealPhase) || duel.status === "settled") && (
+          <div className="relative flex flex-col gap-3">
+            {/* Floating Reactions Overlay */}
+            <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 mx-auto h-40 max-w-[620px]">
+              {floating.map((f) => (
+                <span
+                  key={f.id}
+                  className="animate-float-emoji absolute bottom-0 text-3xl"
+                  style={{ left: `${f.leftPct}%` }}
+                >
+                  {f.emoji}
+                </span>
+              ))}
+            </div>
+
+            {/* Final Bell Outcome Banner (when settled) */}
+            {duel.status === "settled" && (
+              <div
+                id="settlement-card"
+                className="paper-card animate-rise border-2 p-4 sm:p-5"
+                style={{
+                  borderColor:
+                    duel.winnerRole === "me"
+                      ? "var(--up)"
+                      : duel.winnerRole === "opponent"
+                        ? "var(--down)"
+                        : "var(--accent-edge)",
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1
+                        className="text-2xl font-black tracking-tight"
+                        style={{
+                          color:
+                            duel.winnerRole === "me"
+                              ? "var(--up)"
+                              : duel.winnerRole === "opponent"
+                                ? "var(--down)"
+                                : "var(--ink)",
+                        }}
+                      >
+                        {duel.winnerRole === "me"
+                          ? `YOU WON! +${duel.pointsDelta} pt${duel.pointsDelta > 1 ? "s" : ""}`
+                          : duel.winnerRole === "opponent"
+                            ? `DEFEAT -${duel.pointsDelta} pt${duel.pointsDelta > 1 ? "s" : ""}`
+                            : "DRAW · 0 pts"}
+                      </h1>
+                      {(duel.me?.currentStreak ?? 0) >= 2 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--accent-rgb),0.3)] px-2.5 py-0.5 text-xs font-extrabold">
+                          <Flame className="h-3.5 w-3.5" /> {duel.me?.currentStreak} Streak
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                      <span className="tabular font-semibold">
+                        {duel.winnerRole === "me"
+                          ? `+${duel.eloDelta} Elo`
+                          : duel.winnerRole === "opponent"
+                            ? `-${duel.eloDelta} Elo`
+                            : "Elo unchanged"}
+                      </span>
+                      {duel.opponentKind && (
+                        <>
+                          <span>·</span>
+                          <span>
+                            {duel.opponentKind === "human"
+                              ? "🧑 Live Human"
+                              : duel.opponentKind === "ghost"
+                                ? "👻 Ghost Replay"
+                                : "🤖 Bot Rival"}
+                          </span>
+                        </>
+                      )}
+                      {duel.replayTapeLabel && (
+                        <>
+                          <span>·</span>
+                          <span>📼 {duel.replayTapeLabel}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Quick Share Buttons */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="copy-recap-btn"
+                      onClick={handleCopyRecap}
+                      className="pill-control !h-9 !rounded-xl !px-3 !text-xs"
+                    >
+                      {copiedRecap ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[var(--up)]" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Share2 className="h-3.5 w-3.5" /> Copy Recap
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      id="download-card-btn"
+                      onClick={handleDownloadCard}
+                      className="pill-control !h-9 !rounded-xl !px-3 !text-xs"
+                      title="Download PNG Match Card"
+                    >
+                      <Download className="h-3.5 w-3.5" /> PNG
+                    </button>
+                  </div>
+                </div>
+
+                {/* New Passport Stamp / Achievements Callout */}
+                {(duel.newCountryStamp || duel.newAchievements.length > 0) && (
+                  <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--line)] pt-3">
+                    {duel.newCountryStamp && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.26)] px-3 py-1 text-xs font-bold">
+                        🛂 New Passport Stamp:{" "}
+                        {countryCodeToFlag(duel.newCountryStamp)}{" "}
+                        {getCountryInfo(duel.newCountryStamp).name}
+                      </span>
+                    )}
+                    {duel.newAchievements.map((code) => {
+                      const def = ACHIEVEMENTS.find((a) => a.code === code);
+                      if (!def) return null;
+                      return (
+                        <span
+                          key={code}
+                          className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg)] px-3 py-1 text-xs font-bold"
+                        >
+                          {def.icon} {def.title}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Rematch / Next Stranger CTAs */}
+                <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    id="next-stranger-btn"
+                    disabled={findingNext}
+                    onClick={handleNextStranger}
+                    className="btn-gold flex-1"
+                  >
+                    <SkipForward className="h-4 w-4" />
+                    <span>
+                      {findingNext
+                        ? "Finding next stranger..."
+                        : duel.timeframe === "1h" || duel.timeframe === "1d"
+                          ? "Back to Lobby"
+                          : "Next Stranger (Esc)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    id="rematch-btn"
+                    disabled={rematching}
+                    onClick={handleRematch}
+                    className="pill-control !h-[54px] !rounded-[14px] !px-5 font-bold"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>{rematching ? "..." : "Rematch"}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Live Lead Spread Pill */}
+            <div className="flex justify-center">
+              <span
+                className="tabular inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold"
+                style={{
+                  background:
+                    bpsSpread > 0
+                      ? "var(--up-bg)"
+                      : bpsSpread < 0
+                        ? "var(--down-bg)"
+                        : "rgba(var(--ink-rgb), 0.08)",
+                  color:
+                    bpsSpread > 0
+                      ? "var(--up)"
+                      : bpsSpread < 0
+                        ? "var(--down)"
+                        : "var(--ink)",
+                }}
+              >
+                {bpsSpread > 0
+                  ? `LEADING BY +${bpsSpread} bps`
+                  : bpsSpread < 0
+                    ? `TRAILING BY ${bpsSpread} bps`
+                    : "DEAD EVEN (0 bps)"}
+              </span>
+            </div>
+
+            {/* Dual-Ticker Live Sparkline Chart */}
+            <DualRaceChart
+              points={
+                racePoints.length > 0
+                  ? racePoints
+                  : [
+                      { t: 0, myRet: 0, oppRet: 0 },
+                      { t: 1, myRet: displayMyRet, oppRet: displayOppRet },
+                    ]
+              }
+              myLabel={`YOU ($${duel.myPick.symbol} ${duel.myPick.direction === "up" ? "▲" : "▼"})`}
+              oppLabel={`STRANGER ($${duel.opponentPick.symbol} ${duel.opponentPick.direction === "up" ? "▲" : "▼"})`}
+              theme={theme}
+            />
+
+            {/* Side-by-Side Live Matchup Cards */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <MatchupSideCard
+                title="YOU"
+                country={duel.me?.countryCode ?? "US"}
+                symbol={duel.myPick.symbol ?? "—"}
+                direction={duel.myPick.direction ?? "up"}
+                entryPrice={duel.myPick.entryPrice}
+                currentPrice={
+                  duel.status === "settled"
+                    ? duel.myPick.exitPrice
+                    : myLivePrice ?? duel.myPick.entryPrice
+                }
+                returnPct={displayMyRet}
+                highlight={displayMyRet > displayOppRet}
+              />
+              <MatchupSideCard
+                title="STRANGER"
+                country={duel.opponent?.countryCode ?? "US"}
+                symbol={duel.opponentPick.symbol ?? "—"}
+                direction={duel.opponentPick.direction ?? "up"}
+                entryPrice={duel.opponentPick.entryPrice}
+                currentPrice={
+                  duel.status === "settled"
+                    ? duel.opponentPick.exitPrice
+                    : oppLivePrice ?? duel.opponentPick.entryPrice
+                }
+                returnPct={displayOppRet}
+                highlight={displayOppRet > displayMyRet}
+              />
+            </div>
+
+            {/* Bottom Reaction Bar during Live Duel */}
+            {duel.status === "live" && (
+              <div className="paper-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="mr-1 hidden text-xs font-semibold text-[var(--muted)] sm:inline">
+                    React:
+                  </span>
+                  {REACTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => handleReaction(emoji)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--bg)] text-base transition hover:scale-110 active:scale-95"
+                      aria-label={`Send ${emoji} reaction`}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => router.push("/")}
+                  className="pill-control !h-9 !px-3.5 !text-xs"
+                >
+                  {duel.timeframe === "1h" || duel.timeframe === "1d"
+                    ? "Play Blitz While Waiting"
+                    : "Leave Arena"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function MatchupSideCard({
+  title,
+  country,
+  symbol,
+  direction,
+  entryPrice,
+  currentPrice,
+  returnPct,
+  highlight,
+}: {
+  title: string;
+  country: string;
+  symbol: string;
+  direction: Direction;
+  entryPrice: number | null;
+  currentPrice: number | null;
+  returnPct: number;
+  highlight: boolean;
+}) {
+  return (
+    <div
+      className="paper-card flex flex-col gap-1 p-3.5 transition"
+      style={{
+        borderColor: highlight ? "var(--accent-edge)" : "var(--line)",
+        boxShadow: highlight ? "0 3px 0 var(--accent-edge)" : "none",
+      }}
+    >
+      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+        <span>
+          {countryCodeToFlag(country)} {title}
+        </span>
+        <span
+          style={{ color: direction === "up" ? "var(--up)" : "var(--down)" }}
+        >
+          {direction === "up" ? "LONG ▲" : "SHORT ▼"}
+        </span>
+      </div>
+
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-mono-ticker text-lg font-black sm:text-xl">
+          ${symbol}
+        </span>
+        <span
+          className="tabular text-lg font-black sm:text-xl"
+          style={{ color: returnPct >= 0 ? "var(--up)" : "var(--down)" }}
+        >
+          {formatReturnPct(returnPct)}
+        </span>
+      </div>
+
+      <div className="tabular flex items-center justify-between text-[11px] text-[var(--muted)]">
+        <span>In: {entryPrice !== null ? formatAssetPrice(entryPrice) : "—"}</span>
+        <span>Now: {currentPrice !== null ? formatAssetPrice(currentPrice) : "—"}</span>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,330 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #fdf6e6;
+  --bg-rgb: 253, 246, 230;
+  --card: #fffdf7;
+  --card-rgb: 255, 253, 247;
+  --ink: #3b2b21;
+  --ink-rgb: 59, 43, 33;
+  --muted: #7a6958;
+  --line: #e8dcc4;
+  --field-line: #9c8a72;
+  --title-end: #7a5f4a;
+
+  --accent: #f6c445;
+  --accent-top: #ffd75e;
+  --accent-bottom: #eeb52f;
+  --accent-rgb: 246, 196, 69;
+  --glow-rgb: 214, 158, 58;
+  --accent-ink: #2a1f17;
+  --accent-edge: #3b2b21;
+  --shadow-rgb: 59, 43, 33;
+
+  --up: #1e7a4c;
+  --up-bg: #e7f6ee;
+  --up-border: #9bd3b5;
+  --down: #b83227;
+  --down-bg: #fbeae8;
+  --down-border: #e5a8a1;
+
+  --font-sans: "Satoshi", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --dur-press: 120ms;
+  --dur-small: 180ms;
+  --dur-panel: 240ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-theme="dark"] {
+  --bg: #16120f;
+  --bg-rgb: 22, 18, 15;
+  --card: #211b16;
+  --card-rgb: 33, 27, 22;
+  --ink: #f3eadb;
+  --ink-rgb: 243, 234, 219;
+  --muted: #a69684;
+  --line: #3a3029;
+  --field-line: #76665a;
+  --title-end: #d4c3ae;
+
+  --accent: #f6c445;
+  --accent-top: #ffd75e;
+  --accent-bottom: #e5ab24;
+  --accent-rgb: 150, 118, 40;
+  --glow-rgb: 120, 84, 30;
+  --accent-ink: #2a1f17;
+  --accent-edge: #8a6212;
+  --shadow-rgb: 0, 0, 0;
+
+  --up: #45c486;
+  --up-bg: rgba(69, 196, 134, 0.14);
+  --up-border: rgba(69, 196, 134, 0.35);
+  --down: #ef6b5e;
+  --down-bg: rgba(239, 107, 94, 0.14);
+  --down-border: rgba(239, 107, 94, 0.35);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Warm amber aurora behind header and hero (exact TwoStrangers atmosphere) */
+.aurora-bg {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 460px;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(62% 75% at 50% -12%, rgba(var(--accent-rgb), 0.44), transparent 72%),
+    radial-gradient(40% 60% at 18% 0%, rgba(var(--glow-rgb), 0.2), transparent 70%),
+    radial-gradient(40% 60% at 82% 4%, rgba(var(--accent-rgb), 0.24), transparent 70%);
+  filter: blur(6px);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-ticker {
+  font-family: var(--font-mono);
+}
+
+/* Hero display title with warm ink-to-taupe vertical gradient */
+.hero-title {
+  font-size: clamp(2.15rem, 8.2vw, 3.6rem);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+  background: linear-gradient(180deg, var(--ink) 0%, var(--title-end) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Tactile neo-brutalist golden CTA (TwoStrangers signature press physics) */
+.btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 14px 36px;
+  border-radius: 14px;
+  border: 2px solid var(--accent-edge);
+  background: linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 52%, var(--accent-bottom) 100%);
+  color: var(--accent-ink);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow:
+    0 4px 0 var(--accent-edge),
+    0 16px 30px -16px rgba(var(--shadow-rgb), 0.6);
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out),
+    filter var(--dur-small) var(--ease-out);
+  user-select: none;
+}
+
+.btn-gold:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow:
+    0 6px 0 var(--accent-edge),
+    0 20px 34px -16px rgba(var(--shadow-rgb), 0.65);
+}
+
+.btn-gold:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 var(--accent-edge),
+    0 8px 18px -12px rgba(var(--shadow-rgb), 0.45);
+}
+
+.btn-gold:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-gold-sm {
+  min-height: 42px;
+  padding: 9px 20px;
+  border-radius: 12px;
+  font-size: 0.92rem;
+  box-shadow: 0 3px 0 var(--accent-edge);
+}
+
+.btn-gold-sm:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 var(--accent-edge);
+}
+
+.btn-gold-sm:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--accent-edge);
+}
+
+/* Soft translucent paper pills & icon controls */
+.pill-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--ink-rgb), 0.16);
+  background: rgba(var(--card-rgb), 0.78);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition:
+    background var(--dur-small) var(--ease-out),
+    border-color var(--dur-small) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.pill-control:hover {
+  background: rgba(var(--card-rgb), 0.96);
+  border-color: rgba(var(--ink-rgb), 0.3);
+}
+
+.pill-control:active {
+  transform: scale(0.97);
+}
+
+.pill-control-active {
+  border-color: var(--accent-edge);
+  background: rgba(var(--accent-rgb), 0.24);
+}
+
+.icon-circle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--ink-rgb), 0.16);
+  background: rgba(var(--card-rgb), 0.78);
+  color: var(--ink);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition:
+    background var(--dur-small) var(--ease-out),
+    border-color var(--dur-small) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.icon-circle:hover {
+  background: rgba(var(--card-rgb), 0.96);
+  border-color: rgba(var(--ink-rgb), 0.3);
+}
+
+.icon-circle:active {
+  transform: scale(0.95);
+}
+
+/* Surface cards */
+.paper-card {
+  background: rgba(var(--card-rgb), 0.82);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+}
+
+.paper-card-dashed {
+  background: rgba(var(--card-rgb), 0.65);
+  border: 1px dashed rgba(var(--ink-rgb), 0.24);
+  border-radius: 14px;
+}
+
+/* Staggered landing entrance animation */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: rise var(--dur-panel) var(--ease-out) both;
+}
+
+.delay-1 { animation-delay: 40ms; }
+.delay-2 { animation-delay: 80ms; }
+.delay-3 { animation-delay: 120ms; }
+.delay-4 { animation-delay: 160ms; }
+.delay-5 { animation-delay: 200ms; }
+
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.8);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-76px) scale(1);
+  }
+}
+
+.animate-float-emoji {
+  animation: float-up 1.5s var(--ease-out) forwards;
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-sheet {
+  animation: sheet-in var(--dur-panel) var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .animate-float-emoji,
+  .animate-sheet {
+    animation: none !important;
+  }
+  .btn-gold,
+  .pill-control,
+  .icon-circle {
+    transition: none !important;
+  }
+}

@@ -1,0 +1,202 @@
+export type Timeframe = "30s" | "1m" | "1h" | "1d";
+
+export type MarketMode = "auto" | "stocks" | "crypto" | "replay";
+
+export type PriceSource = "live_crypto" | "live_stocks" | "replay";
+
+export type Direction = "up" | "down";
+
+export type DuelStatus =
+  | "waiting_invite"
+  | "waiting_async"
+  | "picking"
+  | "clash"
+  | "live"
+  | "settled"
+  | "cancelled";
+
+export type AssetKind = "stock" | "crypto";
+
+export interface TickerAsset {
+  symbol: string;
+  name: string;
+  kind: AssetKind;
+  category: "AI & Chips" | "Big Tech" | "High Beta" | "ETF" | "Crypto";
+  yahooSymbol: string;
+  binanceSymbol?: string;
+  coinbasePair?: string;
+  refPrice: number;
+}
+
+export interface PlayerProfile {
+  id: string;
+  handle: string;
+  countryCode: string;
+  points: number;
+  elo: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  currentStreak: number;
+  bestStreak: number;
+  favoriteSymbol: string | null;
+  isBot: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface DuelPlayerSnapshot {
+  id: string;
+  handle: string;
+  countryCode: string;
+  points: number;
+  elo: number;
+  currentStreak: number;
+  isBot: boolean;
+  isGhost?: boolean;
+}
+
+export interface DuelRecord {
+  id: string;
+  inviteCode: string | null;
+  timeframe: Timeframe;
+  marketMode: MarketMode;
+  priceSource: PriceSource;
+  replayTapeId: string | null;
+  replaySeed: number | null;
+  status: DuelStatus;
+  player1Id: string;
+  player2Id: string | null;
+  p1Symbol: string | null;
+  p1Direction: Direction | null;
+  p1EntryPrice: number | null;
+  p1ExitPrice: number | null;
+  p1ReturnPct: number | null;
+  p1LockedAt: string | null;
+  p2Symbol: string | null;
+  p2Direction: Direction | null;
+  p2EntryPrice: number | null;
+  p2ExitPrice: number | null;
+  p2ReturnPct: number | null;
+  p2LockedAt: string | null;
+  p2IsGhost: boolean;
+  p2IsBot: boolean;
+  p2PlannedPickAt: string | null;
+  winnerId: string | null;
+  pointsDelta: number;
+  eloDelta: number;
+  pickDeadlineAt: string | null;
+  clashDeadlineAt: string | null;
+  startedAt: string | null;
+  endsAt: string | null;
+  settledAt: string | null;
+  createdAt: string;
+  rematchDuelId?: string | null;
+}
+
+/**
+ * Client-safe view of a duel (masks opponent's blind pick while status === 'picking').
+ */
+export interface DuelView {
+  id: string;
+  inviteCode: string | null;
+  timeframe: Timeframe;
+  marketMode: MarketMode;
+  priceSource: PriceSource;
+  replayTapeLabel: string | null; // revealed ONLY when settled
+  status: DuelStatus;
+  role: "p1" | "p2" | "spectator";
+  me: DuelPlayerSnapshot | null;
+  opponent: DuelPlayerSnapshot | null;
+  myPick: {
+    symbol: string | null;
+    direction: Direction | null;
+    locked: boolean;
+    entryPrice: number | null;
+    exitPrice: number | null;
+    returnPct: number | null;
+  };
+  opponentPick: {
+    symbol: string | null; // masked as null until both locked / clash / live / settled
+    direction: Direction | null;
+    locked: boolean;
+    entryPrice: number | null;
+    exitPrice: number | null;
+    returnPct: number | null;
+  };
+  winnerRole: "me" | "opponent" | "draw" | null;
+  pointsDelta: number;
+  eloDelta: number;
+  newCountryStamp: string | null;
+  newAchievements: string[];
+  opponentKind: "human" | "ghost" | "bot" | null; // revealed only once settled
+  pickDeadlineAt: string | null;
+  clashDeadlineAt: string | null;
+  startedAt: string | null;
+  endsAt: string | null;
+  settledAt: string | null;
+  serverNow: string;
+  rematchDuelId: string | null;
+}
+
+export interface PassportStamp {
+  countryCode: string;
+  winsAgainst: number;
+  firstUnlockedAt: string;
+}
+
+export interface AchievementDefinition {
+  code: string;
+  title: string;
+  description: string;
+  icon: string;
+}
+
+export interface PassportData {
+  player: PlayerProfile;
+  stamps: PassportStamp[];
+  achievements: { code: string; unlockedAt: string }[];
+  totalCountries: number;
+  continentsUnlocked: number;
+  totalDuels: number;
+  winRate: number;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  id: string;
+  handle: string;
+  countryCode: string;
+  points: number;
+  elo: number;
+  wins: number;
+  losses: number;
+  currentStreak: number;
+  bestStreak: number;
+}
+
+export interface RecentDuelItem {
+  id: string;
+  timeframe: Timeframe;
+  priceSource: PriceSource;
+  winnerHandle: string;
+  winnerCountry: string;
+  winnerSymbol: string;
+  winnerDirection: Direction;
+  winnerReturnPct: number;
+  loserHandle: string;
+  loserCountry: string;
+  loserSymbol: string;
+  loserDirection: Direction;
+  loserReturnPct: number;
+  isDraw: boolean;
+  settledAt: string;
+}
+
+export interface ReactionEvent {
+  id: string;
+  duelId: string;
+  fromPlayerId: string;
+  emoji: string;
+  createdAt: string;
+}

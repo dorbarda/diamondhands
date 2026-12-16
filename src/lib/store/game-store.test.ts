@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { getGameStore } from "@/lib/store/game-store";
+
+describe("game-store end-to-end multiplayer flows", () => {
+  it("pairs two real human players atomically, masks blind picks, handles clash, and settles with Passport stamps", async () => {
+    const store = getGameStore();
+    const p1 = store.getOrCreatePlayer(null, "IL");
+    const p2 = store.getOrCreatePlayer(null, "JP");
+
+    // 1. Atomic human-vs-human matchmaking
+    const q1 = store.joinQueue(p1.id, "30s", "replay");
+    expect(q1.matched).toBe(false);
+    expect(q1.duelId).toBeNull();
+
+    const q2 = store.joinQueue(p2.id, "30s", "replay");
+    expect(q2.matched).toBe(true);
+    expect(q2.duelId).toBeTruthy();
+
+    const duelId = q2.duelId!;
+
+    // Waiting player's ticket should now be matched to the exact same duel
+    const ticketCheck = store.checkQueueTicket(q1.queueId, p1.id);
+    expect(ticketCheck.status).toBe("matched");
+    expect(ticketCheck.duelId).toBe(duelId);
+
+    // 2. Blind pick masking: P1 locks NVDA UP; P2 sees locked=true but symbol=null!
+    await store.submitPick(duelId, p1.id, "NVDA", "up");
+    const p2ViewBeforeLock = await store.getDuelView(duelId, p2.id);
+    expect(p2ViewBeforeLock?.status).toBe("picking");
+    expect(p2ViewBeforeLock?.opponentPick.locked).toBe(true);
+    expect(p2ViewBeforeLock?.opponentPick.symbol).toBeNull();
+
+    // 3. Clash detection: P2 picks the exact same NVDA UP -> status transitions to 'clash'
+    await store.submitPick(duelId, p2.id, "NVDA", "up");
+    const clashView = await store.getDuelView(duelId, p2.id);
+    expect(clashView?.status).toBe("clash");
+
+    // 4. Clash resolution: P2 switches to TSLA DOWN -> transitions immediately to 'live'
+    await store.submitPick(duelId, p2.id, "TSLA", "down");
+    const liveView = await store.getDuelView(duelId, p1.id);
+    expect(liveView?.status).toBe("live");
+    expect(liveView?.myPick.symbol).toBe("NVDA");
+    expect(liveView?.opponentPick.symbol).toBe("TSLA");
+    expect(liveView?.replayTapeLabel).toBeNull(); // Hidden until settled!
+
+    // 5. Fast-forward endsAt to settle authoritatively
+    const rawDuel = await store.getDuelRecord(duelId);
+    expect(rawDuel).not.toBeNull();
+    rawDuel!.startedAt = new Date(Date.now() - 35_000).toISOString();
+    rawDuel!.endsAt = new Date(Date.now() - 5_000).toISOString();
+
+    await store.settleDuel(duelId);
+    const settledP1 = await store.getDuelView(duelId, p1.id);
+    expect(settledP1?.status).toBe("settled");
+    expect(settledP1?.replayTapeLabel).toBeTruthy(); // Revealed after Final Bell!
+    expect(settledP1?.opponentKind).toBe("human");
+
+    // Verify Passport stamp awarded to whichever human won
+    const winnerId = rawDuel!.winnerId;
+    if (winnerId) {
+      const passport = store.getPassport(winnerId);
+      const expectedCountry = winnerId === p1.id ? "JP" : "IL";
+      expect(passport?.stamps.some((s) => s.countryCode === expectedCountry)).toBe(true);
+      expect(passport?.achievements.some((a) => a.code === "first_win")).toBe(true);
+    }
+  });
+
+  it("supports 4-second Ghost/Bot fallback, private /d/[code] invites, and 1h async contests", async () => {
+    const store = getGameStore();
+    const solo = store.getOrCreatePlayer(null, "US");
+
+    // Ghost/Bot fallback
+    const q = store.joinQueue(solo.id, "1m", "replay");
+    const fb = store.fallbackToGhostOrBot(q.queueId, solo.id);
+    expect(fb?.duelId).toBeTruthy();
+    const fbView = await store.getDuelView(fb!.duelId, solo.id);
+    expect(fbView?.status).toBe("picking");
+    expect(fbView?.opponent).not.toBeNull();
+
+    // Private friend invite
+    const friend = store.getOrCreatePlayer(null, "GB");
+    const invite = store.createPrivateInvite(solo.id, "30s", "replay");
+    expect(invite.inviteCode).toHaveLength(6);
+    const joined = store.joinPrivateInvite(invite.inviteCode!, friend.id);
+    expect(joined?.status).toBe("picking");
+    expect(joined?.player2Id).toBe(friend.id);
+
+    // 1h async contest
+    const asyncDuel = await store.createAsyncDuel({
+      playerId: solo.id,
+      timeframe: "1h",
+      marketMode: "crypto",
+      symbol: "BTC",
+      direction: "up",
+    });
+    expect(asyncDuel.status).toBe("live");
+    expect(asyncDuel.pointsDelta).toBe(2);
+    const list = await store.getPlayerAsyncDuels(solo.id);
+    expect(list.some((d) => d.id === asyncDuel.id)).toBe(true);
+  });
+});
