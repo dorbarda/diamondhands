@@ -17,11 +17,22 @@ import { useApp } from "@/components/app-provider";
 import { TickerPicker } from "@/components/ticker-picker";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { MiniSparkline } from "@/components/mini-sparkline";
+import { DailyDuelCard } from "@/components/daily-duel-card";
+import { GlobalScoreBoard } from "@/components/global-score-board";
 import { countryCodeToFlag } from "@/lib/countries";
 import { resolvePriceSource } from "@/lib/market-hours";
 import { computeBpsSpread, formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
 import { playSound } from "@/lib/sound";
-import type { Direction, MarketMode, RecentDuelItem, Timeframe } from "@/lib/types";
+import type {
+  DailyDuelState,
+  Direction,
+  LeaderboardEntry,
+  MarketMode,
+  MarketSnapshotQuote,
+  RecentDuelItem,
+  Timeframe,
+  TopPickConsensusItem,
+} from "@/lib/types";
 import {
   formatNumericPrice,
   getAsset,
@@ -47,13 +58,18 @@ const FEATURED_SYMBOLS = ["NVDA", "TSLA", "BTC", "PLTR", "SOL", "AAPL", "MSTR", 
 
 export function LandingView() {
   const router = useRouter();
-  const { marketStatus, soundEnabled, refreshSession } = useApp();
+  const { player, marketStatus, soundEnabled, refreshSession } = useApp();
 
   const [timeframe, setTimeframe] = useState<Timeframe>("30s");
   const [marketMode, setMarketMode] = useState<MarketMode>("auto");
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState("Matching with a rival worldwide...");
   const [recentDuels, setRecentDuels] = useState<RecentDuelItem[]>([]);
+  const [topPlayers, setTopPlayers] = useState<LeaderboardEntry[]>([]);
+  const [hotStreaks, setHotStreaks] = useState<LeaderboardEntry[]>([]);
+  const [top10Consensus, setTop10Consensus] = useState<TopPickConsensusItem[]>([]);
+  const [daily, setDaily] = useState<DailyDuelState | null>(null);
+  const [liveQuotes, setLiveQuotes] = useState<Record<string, MarketSnapshotQuote>>({});
 
   // Friend Invite state
   const [inviteCode, setInviteCode] = useState<string | null>(null);
@@ -88,18 +104,51 @@ export function LandingView() {
     }
   }, []);
 
-  useEffect(() => {
+  const refreshBoard = useCallback(() => {
     fetch("/api/leaderboard", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d: { recentDuels?: RecentDuelItem[] }) => {
-        if (d.recentDuels) setRecentDuels(d.recentDuels.slice(0, 5));
+      .then(
+        (d: {
+          recentDuels?: RecentDuelItem[];
+          topPlayers?: LeaderboardEntry[];
+          hotStreaks?: LeaderboardEntry[];
+          top10Consensus?: TopPickConsensusItem[];
+        }) => {
+          if (d.recentDuels) setRecentDuels(d.recentDuels.slice(0, 5));
+          if (d.topPlayers) setTopPlayers(d.topPlayers);
+          if (d.hotStreaks) setHotStreaks(d.hotStreaks);
+          if (d.top10Consensus) setTop10Consensus(d.top10Consensus);
+        }
+      )
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshBoard();
+
+    fetch("/api/daily", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { daily?: DailyDuelState }) => {
+        if (d.daily) setDaily(d.daily);
       })
       .catch(() => {});
 
+    const fetchSnapshot = () => {
+      fetch("/api/market/snapshot", { cache: "no-store" })
+        .then((r) => r.json())
+        .then((d: { quotes?: Record<string, MarketSnapshotQuote> }) => {
+          if (d.quotes) setLiveQuotes(d.quotes);
+        })
+        .catch(() => {});
+    };
+    fetchSnapshot();
+    const snapTimer = setInterval(fetchSnapshot, 30_000);
+
     return () => {
+      clearInterval(snapTimer);
       cleanupSearch();
     };
-  }, [cleanupSearch]);
+  }, [cleanupSearch, refreshBoard]);
 
   const navigateToDuel = useCallback(
     (duelId: string) => {
@@ -505,8 +554,11 @@ export function LandingView() {
               className="no-scrollbar flex gap-3 overflow-x-auto pb-1 pr-6"
             >
               {featuredAssets.map((asset) => {
-                const pos = asset.dayChangePct >= 0;
-                const spark = getAssetSparkline(asset.symbol, asset.dayChangePct);
+                const liveQ = liveQuotes[asset.symbol];
+                const price = liveQ?.price ?? asset.refPrice;
+                const changePct = liveQ?.changePct ?? asset.dayChangePct;
+                const pos = changePct >= 0;
+                const spark = getAssetSparkline(asset.symbol, changePct);
                 return (
                   <button
                     key={asset.symbol}
@@ -518,8 +570,14 @@ export function LandingView() {
                     <div className="flex items-center gap-2.5">
                       <TickerAvatar symbol={asset.symbol} size={36} />
                       <div className="min-w-0">
-                        <div className="text-[0.9rem] font-semibold leading-tight text-[var(--ink)]">
-                          {asset.symbol}
+                        <div className="flex items-center gap-1.5 text-[0.9rem] font-semibold leading-tight text-[var(--ink)]">
+                          <span>{asset.symbol}</span>
+                          {liveQ?.source === "live" && (
+                            <span
+                              className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--up)]"
+                              title="Live market quote"
+                            />
+                          )}
                         </div>
                         <div className="truncate text-[0.76rem] text-[var(--muted)]">
                           {asset.name}
@@ -537,7 +595,7 @@ export function LandingView() {
                       <div>
                         <div className="text-[0.7rem] text-[var(--muted)]">Last</div>
                         <div className="tabular text-[0.86rem] font-semibold text-[var(--ink)]">
-                          {formatNumericPrice(asset.refPrice)}
+                          {formatNumericPrice(price)}
                           <span className="unit-usd">USD</span>
                         </div>
                       </div>
@@ -549,7 +607,7 @@ export function LandingView() {
                           className="tabular text-[0.86rem] font-semibold"
                           style={{ color: pos ? "var(--up)" : "var(--down)" }}
                         >
-                          {formatReturnPct(asset.dayChangePct)}
+                          {formatReturnPct(changePct)}
                         </div>
                       </div>
                     </div>
@@ -571,7 +629,26 @@ export function LandingView() {
           </div>
         </section>
 
-        {/* SECTION 2: 2-Column Market Pulse & Live Floor Duels (matches reference image 1) */}
+        {/* SECTION 2: Daily Duel (Wordle-style Beat SPY Challenge) */}
+        <DailyDuelCard
+          daily={daily}
+          onDailyUpdated={(next) => {
+            setDaily(next);
+            void refreshSession();
+            refreshBoard();
+          }}
+        />
+
+        {/* SECTION 3: Global Score Table & What Top 10 Picked Today */}
+        <GlobalScoreBoard
+          topPlayers={topPlayers}
+          hotStreaks={hotStreaks}
+          top10Consensus={top10Consensus}
+          currentPlayerId={player?.id}
+          onQuickTrade={quickDuelFromAsset}
+        />
+
+        {/* SECTION 4: 2-Column Market Pulse & Live Floor Duels (matches reference image 1) */}
         <section
           aria-label="Market pulse and live floor duels"
           className="animate-rise delay-5 mt-5 grid grid-cols-1 gap-4 md:grid-cols-2"
@@ -591,16 +668,25 @@ export function LandingView() {
               {/* Price + USD + Percentage */}
               <div className="mt-2.5">
                 <div className="tabular text-[1.12rem] font-semibold leading-tight text-[var(--ink)]">
-                  {formatNumericPrice(spotlightAsset.refPrice)}
+                  {formatNumericPrice(
+                    liveQuotes[spotlightAsset.symbol]?.price ?? spotlightAsset.refPrice
+                  )}
                   <span className="unit-usd">USD</span>
                 </div>
                 <div
                   className="tabular mt-0.5 text-[0.88rem] font-medium"
                   style={{
-                    color: spotlightAsset.dayChangePct >= 0 ? "var(--up)" : "var(--down)",
+                    color:
+                      (liveQuotes[spotlightAsset.symbol]?.changePct ??
+                        spotlightAsset.dayChangePct) >= 0
+                        ? "var(--up)"
+                        : "var(--down)",
                   }}
                 >
-                  {formatReturnPct(spotlightAsset.dayChangePct)}
+                  {formatReturnPct(
+                    liveQuotes[spotlightAsset.symbol]?.changePct ??
+                      spotlightAsset.dayChangePct
+                  )}
                 </div>
               </div>
 
@@ -608,7 +694,10 @@ export function LandingView() {
               <div className="mt-3">
                 <MiniSparkline
                   values={spotlightSeries}
-                  positive={spotlightAsset.dayChangePct >= 0}
+                  positive={
+                    (liveQuotes[spotlightAsset.symbol]?.changePct ??
+                      spotlightAsset.dayChangePct) >= 0
+                  }
                   height={92}
                 />
                 <div className="mt-1 text-center text-[0.72rem] text-[var(--muted)]">
@@ -656,7 +745,10 @@ export function LandingView() {
               {/* Clean Hairline-Divided Ticker Rows */}
               <div className="mt-4 divide-y divide-[var(--line)]">
                 {secondaryRows.map((asset) => {
-                  const pos = asset.dayChangePct >= 0;
+                  const rowQ = liveQuotes[asset.symbol];
+                  const rowPrice = rowQ?.price ?? asset.refPrice;
+                  const rowChange = rowQ?.changePct ?? asset.dayChangePct;
+                  const pos = rowChange >= 0;
                   return (
                     <button
                       key={asset.symbol}
@@ -677,14 +769,14 @@ export function LandingView() {
                       </div>
                       <div className="text-right">
                         <div className="tabular text-[0.88rem] font-semibold text-[var(--ink)]">
-                          {formatNumericPrice(asset.refPrice)}
+                          {formatNumericPrice(rowPrice)}
                           <span className="unit-usd">USD</span>
                         </div>
                         <div
                           className="tabular mt-0.5 text-[0.82rem] font-medium"
                           style={{ color: pos ? "var(--up)" : "var(--down)" }}
                         >
-                          {formatReturnPct(asset.dayChangePct)}
+                          {formatReturnPct(rowChange)}
                         </div>
                       </div>
                     </button>

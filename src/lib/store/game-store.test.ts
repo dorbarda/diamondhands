@@ -98,4 +98,36 @@ describe("game-store end-to-end multiplayer flows", () => {
     const list = await store.getPlayerAsyncDuels(solo.id);
     expect(list.some((d) => d.id === asyncDuel.id)).toBe(true);
   });
+
+  it("supports Daily Duel picks, Top-10 consensus aggregation, and Best-of-3 series escalation", async () => {
+    const store = getGameStore();
+    const player = store.getOrCreatePlayer(null, "IL");
+
+    // Daily Duel lock-in
+    const daily = await store.submitDailyPick(player.id, "NVDA", "up");
+    expect(daily?.myPick?.symbol).toBe("NVDA");
+    expect(daily?.myPick?.direction).toBe("up");
+    expect(daily?.dailyStreak).toBe(1);
+
+    // Global Score Table & Top-10 Consensus
+    const board = store.getLeaderboard();
+    expect(board.topPlayers.length).toBeGreaterThanOrEqual(10);
+    expect(board.top10Consensus.length).toBeGreaterThan(0);
+    expect(board.top10Consensus[0].count).toBeGreaterThanOrEqual(2);
+
+    // Best-of-3 escalation from a settled duel
+    const q = store.joinQueue(player.id, "30s", "replay");
+    const fb = store.fallbackToGhostOrBot(q.queueId, player.id);
+    const d1 = await store.submitPick(fb!.duelId, player.id, "NVDA", "up");
+    d1!.startedAt = new Date(Date.now() - 35_000).toISOString();
+    d1!.endsAt = new Date(Date.now() - 5_000).toISOString();
+    await store.settleDuel(d1!.id);
+
+    const r2 = store.createRematch(d1!.id, player.id, true);
+    expect(r2?.seriesId).toBeTruthy();
+    expect(r2?.seriesRound).toBe(2);
+    const view2 = await store.getDuelView(r2!.id, player.id);
+    expect(view2?.series?.bestOf).toBe(3);
+    expect(view2?.series?.round).toBe(2);
+  });
 });

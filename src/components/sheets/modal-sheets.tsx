@@ -537,10 +537,93 @@ export function ModalSheets() {
                   )}
                 </button>
               </div>
+
+              <VaultTransferPanel onRestored={async () => {
+                await refreshSession();
+                setSavedNotice(true);
+                setTimeout(() => setSavedNotice(false), 1800);
+              }} />
             </form>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function VaultTransferPanel({ onRestored }: { onRestored: () => Promise<void> }) {
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [restoreInput, setRestoreInput] = useState("");
+  const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
+
+  const copyBackupKey = async () => {
+    const res = await fetch("/api/vault/transfer", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = (await res.json()) as { backupKey?: string };
+    if (data.backupKey) {
+      await navigator.clipboard.writeText(data.backupKey).catch(() => {});
+      setCopiedKey(true);
+      setTimeout(() => setCopiedKey(false), 2200);
+    }
+  };
+
+  const restoreKey = async () => {
+    if (!restoreInput.trim()) return;
+    setRestoreStatus(null);
+    const res = await fetch("/api/vault/transfer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ backupKey: restoreInput.trim() }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setRestoreStatus(data.error || "Unable to restore key.");
+      return;
+    }
+    setRestoreInput("");
+    setRestoreStatus("Vault restored!");
+    await onRestored();
+  };
+
+  return (
+    <div className="mt-4 space-y-2.5 border-t border-[var(--line)] pt-4">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+            Save / Transfer World Vault
+          </div>
+          <div className="text-[11px] text-[var(--muted)]">
+            Move your points, flags &amp; streaks to another phone or browser.
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={copyBackupKey}
+          className="pill-control !h-8 !px-3 !text-xs shrink-0"
+        >
+          {copiedKey ? "Copied Key ✓" : "Copy Backup Key"}
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={restoreInput}
+          onChange={(e) => setRestoreInput(e.target.value)}
+          placeholder="Paste a Vault Backup Key to restore..."
+          className="h-9 flex-1 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent-edge)]"
+        />
+        <button
+          type="button"
+          onClick={restoreKey}
+          className="pill-control !h-9 !px-3 !text-xs"
+        >
+          Restore
+        </button>
+      </div>
+      {restoreStatus && (
+        <div className="text-xs font-semibold text-[var(--up)]">{restoreStatus}</div>
+      )}
     </div>
   );
 }

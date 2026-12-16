@@ -356,12 +356,14 @@ export function DuelArena({ duelId }: { duelId: string }) {
     }
   }, [duel, findingNext, router, soundEnabled]);
 
-  const handleRematch = async () => {
+  const handleRematch = async (bestOf3 = false) => {
     if (!duel || rematching) return;
     setRematching(true);
     try {
       const res = await fetch(`/api/duels/${encodeURIComponent(duel.id)}/rematch`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bestOf3 }),
       });
       const data = (await res.json()) as { duelId?: string };
       if (data.duelId) {
@@ -847,7 +849,27 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   </div>
                 )}
 
-                {/* Rematch / Next Rival CTAs */}
+                {/* Best-of-3 Series Clinch Callout */}
+                {duel.series && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3.5 py-2 text-xs font-bold">
+                    <span>
+                      ⚔️ Best of 3 Series · Round {duel.series.round}
+                    </span>
+                    <span className="tabular">
+                      YOU {duel.series.myWins} – {duel.series.opponentWins} RIVAL
+                      {duel.series.seriesWinnerRole === "me" && (
+                        <span className="ml-2 text-[var(--up)]">
+                          🏆 SERIES WON (+2 BONUS PTS!)
+                        </span>
+                      )}
+                      {duel.series.seriesWinnerRole === "opponent" && (
+                        <span className="ml-2 text-[var(--down)]">SERIES LOST</span>
+                      )}
+                    </span>
+                  </div>
+                )}
+
+                {/* Rematch / Best-of-3 / Next Rival CTAs */}
                 <div className="mt-4 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
@@ -867,13 +889,19 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   </button>
                   <button
                     type="button"
-                    id="rematch-btn"
+                    id="best-of-3-btn"
                     disabled={rematching}
-                    onClick={handleRematch}
-                    className="pill-control !h-[54px] !rounded-[12px] !px-5 font-bold"
+                    onClick={() => handleRematch(true)}
+                    className="pill-control !h-[52px] !rounded-[12px] !px-4 font-bold"
                   >
                     <RotateCcw className="h-4 w-4" />
-                    <span>{rematching ? "..." : "Rematch"}</span>
+                    <span>
+                      {rematching
+                        ? "..."
+                        : duel.series && !duel.series.seriesWinnerRole
+                          ? `Round ${duel.series.round + 1} (Bo3)`
+                          : "Best of 3 (+2pt)"}
+                    </span>
                   </button>
                 </div>
               </div>

@@ -33,6 +33,14 @@ export const metadata: Metadata = {
     description:
       "Fast 1v1 stock & crypto picking duels against players worldwide. Call UP or DOWN, climb the global board, collect country flags.",
     type: "website",
+    images: [{ url: "/api/og", width: 1200, height: 630 }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "DiamondHands — Pick a stock. Hold your nerve.",
+    description:
+      "Fast 1v1 stock & crypto picking duels against players worldwide.",
+    images: ["/api/og"],
   },
 };
 

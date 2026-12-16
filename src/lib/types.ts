@@ -41,7 +41,12 @@ export interface PlayerProfile {
   draws: number;
   currentStreak: number;
   bestStreak: number;
+  dailyStreak: number;
   favoriteSymbol: string | null;
+  todayPickSymbol: string | null;
+  todayPickDirection: Direction | null;
+  todayPickDate: string | null; // YYYY-MM-DD UTC
+  todayPickEntryPrice: number | null;
   isBot: boolean;
   createdAt: string;
   lastSeenAt: string;
@@ -56,6 +61,15 @@ export interface DuelPlayerSnapshot {
   currentStreak: number;
   isBot: boolean;
   isGhost?: boolean;
+}
+
+export interface SeriesSnapshot {
+  seriesId: string;
+  bestOf: 3;
+  round: number;
+  myWins: number;
+  opponentWins: number;
+  seriesWinnerRole: "me" | "opponent" | null;
 }
 
 export interface DuelRecord {
@@ -94,6 +108,10 @@ export interface DuelRecord {
   settledAt: string | null;
   createdAt: string;
   rematchDuelId?: string | null;
+  seriesId?: string | null;
+  seriesRound?: number;
+  seriesP1Wins?: number;
+  seriesP2Wins?: number;
 }
 
 /**
@@ -132,6 +150,7 @@ export interface DuelView {
   newCountryStamp: string | null;
   newAchievements: string[];
   opponentKind: "human" | "ghost" | "bot" | null; // revealed only once settled
+  series: SeriesSnapshot | null;
   pickDeadlineAt: string | null;
   clashDeadlineAt: string | null;
   startedAt: string | null;
@@ -175,6 +194,42 @@ export interface LeaderboardEntry {
   losses: number;
   currentStreak: number;
   bestStreak: number;
+  todayPickSymbol: string | null;
+  todayPickDirection: Direction | null;
+  todayReturnPct: number | null;
+}
+
+export interface TopPickConsensusItem {
+  symbol: string;
+  count: number;
+  longCount: number;
+  shortCount: number;
+  avgReturnPct: number;
+  pickedByHandles: string[];
+}
+
+export interface DailyDuelState {
+  dateKey: string; // YYYY-MM-DD UTC
+  benchmarkSymbol: string;
+  benchmarkReturnPct: number;
+  totalParticipants: number;
+  myPick: {
+    symbol: string;
+    direction: Direction;
+    entryPrice: number;
+    currentPrice: number;
+    returnPct: number;
+    beatingBenchmark: boolean;
+    spreadBps: number;
+  } | null;
+  dailyStreak: number;
+}
+
+export interface MarketSnapshotQuote {
+  symbol: string;
+  price: number;
+  changePct: number;
+  source: "live" | "ref";
 }
 
 export interface RecentDuelItem {

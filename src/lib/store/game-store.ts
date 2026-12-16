@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { EventEmitter } from "events";
 import type {
+  DailyDuelState,
   Direction,
   DuelPlayerSnapshot,
   DuelRecord,
@@ -14,21 +15,24 @@ import type {
   PlayerProfile,
   ReactionEvent,
   RecentDuelItem,
+  SeriesSnapshot,
   Timeframe,
+  TopPickConsensusItem,
 } from "@/lib/types";
 import { generateGuestHandle, pickBotChoice, pickRandomBotPersona } from "@/lib/bots";
 import { getCountryInfo, TOTAL_PASSPORT_COUNTRIES } from "@/lib/countries";
 import { resolvePriceSource } from "@/lib/market-hours";
-import { getDuelSymbolPrice } from "@/lib/prices";
+import { getDuelSymbolPrice, getLiveQuote } from "@/lib/prices";
 import { getReplayTapeLabel, pickRandomReplayTape } from "@/lib/replay-tapes";
 import {
+  computeBpsSpread,
   computeDirectionalReturnPct,
   computeEloDelta,
   determineDuelOutcome,
   evaluateNewAchievements,
   TIMEFRAME_CONFIG,
 } from "@/lib/scoring";
-import { getUniverseForSource } from "@/lib/universe";
+import { getAsset, getUniverseForSource } from "@/lib/universe";
 
 interface QueueTicket {
   id: string;
@@ -70,17 +74,24 @@ function randomInviteCode(): string {
   return code;
 }
 
+export function getUtcDateKey(date: Date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
 function createSeedState(): PersistedState {
   const now = Date.now();
+  const today = getUtcDateKey(new Date(now));
   const seedPlayers: PlayerProfile[] = [
-    { id: "seed-1", handle: "SeoulScalp", countryCode: "KR", points: 42, elo: 1248, wins: 61, losses: 19, draws: 3, currentStreak: 6, bestStreak: 9, favoriteSymbol: "NVDA", isBot: false, createdAt: new Date(now - 86400_000 * 5).toISOString(), lastSeenAt: new Date(now - 30_000).toISOString() },
-    { id: "seed-2", handle: "TelAvivTick", countryCode: "IL", points: 36, elo: 1214, wins: 54, losses: 18, draws: 2, currentStreak: 4, bestStreak: 8, favoriteSymbol: "TSLA", isBot: false, createdAt: new Date(now - 86400_000 * 4).toISOString(), lastSeenAt: new Date(now - 45_000).toISOString() },
-    { id: "seed-3", handle: "AustinAlpha", countryCode: "US", points: 31, elo: 1188, wins: 49, losses: 18, draws: 1, currentStreak: 3, bestStreak: 7, favoriteSymbol: "BTC", isBot: false, createdAt: new Date(now - 86400_000 * 6).toISOString(), lastSeenAt: new Date(now - 60_000).toISOString() },
-    { id: "seed-4", handle: "TokyoTape", countryCode: "JP", points: 27, elo: 1165, wins: 44, losses: 17, draws: 4, currentStreak: 5, bestStreak: 6, favoriteSymbol: "PLTR", isBot: false, createdAt: new Date(now - 86400_000 * 3).toISOString(), lastSeenAt: new Date(now - 75_000).toISOString() },
-    { id: "seed-5", handle: "LondonBell", countryCode: "GB", points: 23, elo: 1142, wins: 39, losses: 16, draws: 2, currentStreak: 2, bestStreak: 5, favoriteSymbol: "SOL", isBot: false, createdAt: new Date(now - 86400_000 * 3).toISOString(), lastSeenAt: new Date(now - 90_000).toISOString() },
-    { id: "seed-6", handle: "ZurichCandle", countryCode: "CH", points: 19, elo: 1126, wins: 35, losses: 16, draws: 1, currentStreak: 1, bestStreak: 5, favoriteSymbol: "AMD", isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 120_000).toISOString() },
-    { id: "seed-7", handle: "SambaShort", countryCode: "BR", points: 16, elo: 1108, wins: 31, losses: 15, draws: 2, currentStreak: 3, bestStreak: 4, favoriteSymbol: "DOGE", isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 150_000).toISOString() },
-    { id: "seed-8", handle: "SingaporeGap", countryCode: "SG", points: 14, elo: 1094, wins: 27, losses: 13, draws: 0, currentStreak: 2, bestStreak: 6, favoriteSymbol: "COIN", isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 180_000).toISOString() },
+    { id: "seed-1", handle: "SeoulScalp", countryCode: "KR", points: 42, elo: 1248, wins: 61, losses: 19, draws: 3, currentStreak: 6, bestStreak: 9, dailyStreak: 7, favoriteSymbol: "NVDA", todayPickSymbol: "NVDA", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 138.6, isBot: false, createdAt: new Date(now - 86400_000 * 5).toISOString(), lastSeenAt: new Date(now - 30_000).toISOString() },
+    { id: "seed-2", handle: "TelAvivTick", countryCode: "IL", points: 36, elo: 1214, wins: 54, losses: 18, draws: 2, currentStreak: 4, bestStreak: 8, dailyStreak: 5, favoriteSymbol: "TSLA", todayPickSymbol: "TSLA", todayPickDirection: "down", todayPickDate: today, todayPickEntryPrice: 420.1, isBot: false, createdAt: new Date(now - 86400_000 * 4).toISOString(), lastSeenAt: new Date(now - 45_000).toISOString() },
+    { id: "seed-3", handle: "AustinAlpha", countryCode: "US", points: 31, elo: 1188, wins: 49, losses: 18, draws: 1, currentStreak: 3, bestStreak: 7, dailyStreak: 4, favoriteSymbol: "BTC", todayPickSymbol: "BTC", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 96560, isBot: false, createdAt: new Date(now - 86400_000 * 6).toISOString(), lastSeenAt: new Date(now - 60_000).toISOString() },
+    { id: "seed-4", handle: "TokyoTape", countryCode: "JP", points: 27, elo: 1165, wins: 44, losses: 17, draws: 4, currentStreak: 5, bestStreak: 6, dailyStreak: 6, favoriteSymbol: "PLTR", todayPickSymbol: "NVDA", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 138.6, isBot: false, createdAt: new Date(now - 86400_000 * 3).toISOString(), lastSeenAt: new Date(now - 75_000).toISOString() },
+    { id: "seed-5", handle: "LondonBell", countryCode: "GB", points: 23, elo: 1142, wins: 39, losses: 16, draws: 2, currentStreak: 2, bestStreak: 5, dailyStreak: 3, favoriteSymbol: "SOL", todayPickSymbol: "SOL", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 210.4, isBot: false, createdAt: new Date(now - 86400_000 * 3).toISOString(), lastSeenAt: new Date(now - 90_000).toISOString() },
+    { id: "seed-6", handle: "ZurichCandle", countryCode: "CH", points: 19, elo: 1126, wins: 35, losses: 16, draws: 1, currentStreak: 1, bestStreak: 5, dailyStreak: 2, favoriteSymbol: "PLTR", todayPickSymbol: "PLTR", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 72.1, isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 120_000).toISOString() },
+    { id: "seed-7", handle: "SambaShort", countryCode: "BR", points: 16, elo: 1108, wins: 31, losses: 15, draws: 2, currentStreak: 3, bestStreak: 4, dailyStreak: 3, favoriteSymbol: "NVDA", todayPickSymbol: "NVDA", todayPickDirection: "down", todayPickDate: today, todayPickEntryPrice: 146.5, isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 150_000).toISOString() },
+    { id: "seed-8", handle: "SingaporeGap", countryCode: "SG", points: 14, elo: 1094, wins: 27, losses: 13, draws: 0, currentStreak: 2, bestStreak: 6, dailyStreak: 4, favoriteSymbol: "MSTR", todayPickSymbol: "MSTR", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 366.9, isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 180_000).toISOString() },
+    { id: "seed-9", handle: "BerlinBull", countryCode: "DE", points: 12, elo: 1078, wins: 24, losses: 12, draws: 1, currentStreak: 2, bestStreak: 4, dailyStreak: 2, favoriteSymbol: "BTC", todayPickSymbol: "BTC", todayPickDirection: "up", todayPickDate: today, todayPickEntryPrice: 96560, isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 200_000).toISOString() },
+    { id: "seed-10", handle: "TorontoDip", countryCode: "CA", points: 10, elo: 1062, wins: 21, losses: 11, draws: 1, currentStreak: 1, bestStreak: 3, dailyStreak: 1, favoriteSymbol: "TSLA", todayPickSymbol: "TSLA", todayPickDirection: "down", todayPickDate: today, todayPickEntryPrice: 420.1, isBot: false, createdAt: new Date(now - 86400_000 * 2).toISOString(), lastSeenAt: new Date(now - 220_000).toISOString() },
   ];
 
   const players: Record<string, PlayerProfile> = {};
@@ -189,7 +200,12 @@ class GameStore {
       draws: 0,
       currentStreak: 0,
       bestStreak: 0,
+      dailyStreak: 0,
       favoriteSymbol: null,
+      todayPickSymbol: null,
+      todayPickDirection: null,
+      todayPickDate: null,
+      todayPickEntryPrice: null,
       isBot: false,
       createdAt: nowIso,
       lastSeenAt: nowIso,
@@ -243,7 +259,12 @@ class GameStore {
       draws: 1,
       currentStreak: persona.currentStreak,
       bestStreak: Math.max(persona.currentStreak, 4),
+      dailyStreak: 0,
       favoriteSymbol: null,
+      todayPickSymbol: null,
+      todayPickDirection: null,
+      todayPickDate: null,
+      todayPickEntryPrice: null,
       isBot: true,
       createdAt: nowIso,
       lastSeenAt: nowIso,
@@ -871,6 +892,22 @@ class GameStore {
 
     duel.status = "settled";
     duel.settledAt = new Date(nowMs).toISOString();
+
+    // Update Best-of-3 series tallies & award +2 bonus pts when a player clinches 2 wins
+    if (duel.seriesId) {
+      if (outcome === "p1") {
+        duel.seriesP1Wins = (duel.seriesP1Wins ?? 0) + 1;
+        if (duel.seriesP1Wins === 2 && p1 && !p1.isBot) {
+          p1.points += 2;
+        }
+      } else if (outcome === "p2") {
+        duel.seriesP2Wins = (duel.seriesP2Wins ?? 0) + 1;
+        if (duel.seriesP2Wins === 2 && p2 && !p2.isBot) {
+          p2.points += 2;
+        }
+      }
+    }
+
     this.duelMetaNewStamps.set(duel.id, stampMeta);
     this.duelMetaNewAchievements.set(duel.id, achMeta);
 
@@ -904,7 +941,11 @@ class GameStore {
     return duel;
   }
 
-  createRematch(originalDuelId: string, requesterId: string): DuelRecord | null {
+  createRematch(
+    originalDuelId: string,
+    requesterId: string,
+    escalateBestOf3 = false
+  ): DuelRecord | null {
     const orig = this.state.duels[originalDuelId];
     if (!orig) return null;
     if (orig.rematchDuelId && this.state.duels[orig.rematchDuelId]) {
@@ -916,18 +957,126 @@ class GameStore {
     if (!oppId) return null;
 
     const rematch = this.buildNewDuel({
-      player1Id: requesterId,
-      player2Id: oppId,
+      player1Id: orig.player1Id,
+      player2Id: orig.player2Id,
       timeframe: orig.timeframe,
       marketMode: orig.marketMode,
       status: "picking",
       p2IsBot: orig.p2IsBot,
       p2IsGhost: orig.p2IsGhost,
     });
+
+    // Continue or start a Best-of-3 series (keeping p1/p2 alignment consistent!)
+    const origAlreadyClinched =
+      (orig.seriesP1Wins ?? 0) >= 2 || (orig.seriesP2Wins ?? 0) >= 2;
+    if (orig.seriesId && !origAlreadyClinched) {
+      rematch.seriesId = orig.seriesId;
+      rematch.seriesRound = (orig.seriesRound ?? 1) + 1;
+      rematch.seriesP1Wins = orig.seriesP1Wins ?? 0;
+      rematch.seriesP2Wins = orig.seriesP2Wins ?? 0;
+    } else if (escalateBestOf3) {
+      rematch.seriesId = crypto.randomUUID().slice(0, 8);
+      rematch.seriesRound = 2;
+      rematch.seriesP1Wins = orig.winnerId === orig.player1Id ? 1 : 0;
+      rematch.seriesP2Wins = orig.winnerId === orig.player2Id ? 1 : 0;
+    }
+
     orig.rematchDuelId = rematch.id;
     this.scheduleSave();
     this.emitter.emit("event", { type: "duel_updated", duelId: orig.id } satisfies DuelEventPayload);
     return rematch;
+  }
+
+  async getDailyDuel(playerId: string): Promise<DailyDuelState> {
+    const dateKey = getUtcDateKey();
+    const benchmarkSymbol = "SPY";
+    const spyAsset = getAsset(benchmarkSymbol);
+    const benchmarkReturnPct = spyAsset?.dayChangePct ?? 0.44;
+    const player = this.state.players[playerId];
+
+    const participants = Object.values(this.state.players).filter(
+      (p) => !p.isBot && p.todayPickDate === dateKey && Boolean(p.todayPickSymbol)
+    ).length;
+
+    let myPick: DailyDuelState["myPick"] = null;
+    if (
+      player &&
+      player.todayPickDate === dateKey &&
+      player.todayPickSymbol &&
+      player.todayPickDirection
+    ) {
+      const asset = getAsset(player.todayPickSymbol);
+      const source = asset?.kind === "crypto" ? "live_crypto" : "live_stocks";
+      const currentPrice = await getLiveQuote(player.todayPickSymbol, source).catch(
+        () => asset?.refPrice ?? player.todayPickEntryPrice ?? 100
+      );
+      const entry = player.todayPickEntryPrice ?? asset?.refPrice ?? currentPrice;
+      const liveDelta = computeDirectionalReturnPct(
+        entry,
+        currentPrice,
+        player.todayPickDirection
+      );
+      // Blend with session return when markets are closed so daily picks immediately show realistic daily P&L
+      const returnPct =
+        Math.abs(liveDelta) >= 0.01
+          ? liveDelta
+          : Number(
+              (
+                (player.todayPickDirection === "up" ? 1 : -1) *
+                (asset?.dayChangePct ?? 0)
+              ).toFixed(2)
+            );
+      const spreadBps = computeBpsSpread(returnPct, benchmarkReturnPct);
+      myPick = {
+        symbol: player.todayPickSymbol,
+        direction: player.todayPickDirection,
+        entryPrice: entry,
+        currentPrice,
+        returnPct,
+        beatingBenchmark: returnPct >= benchmarkReturnPct,
+        spreadBps,
+      };
+    }
+
+    return {
+      dateKey,
+      benchmarkSymbol,
+      benchmarkReturnPct,
+      totalParticipants: Math.max(10, participants),
+      myPick,
+      dailyStreak: player?.dailyStreak ?? 0,
+    };
+  }
+
+  async submitDailyPick(
+    playerId: string,
+    symbol: string,
+    direction: Direction
+  ): Promise<DailyDuelState | null> {
+    const player = this.state.players[playerId];
+    if (!player) return null;
+    const clean = symbol.trim().toUpperCase();
+    const asset = getAsset(clean);
+    if (!asset) throw new Error(`Unknown ticker ${clean}`);
+
+    const dateKey = getUtcDateKey();
+    const isNewToday = player.todayPickDate !== dateKey;
+    const source = asset.kind === "crypto" ? "live_crypto" : "live_stocks";
+    const entryPrice = await getLiveQuote(clean, source).catch(() => asset.refPrice);
+
+    player.todayPickSymbol = clean;
+    player.todayPickDirection = direction;
+    player.todayPickDate = dateKey;
+    player.todayPickEntryPrice = entryPrice;
+    player.favoriteSymbol = clean;
+
+    if (isNewToday) {
+      player.dailyStreak = (player.dailyStreak ?? 0) + 1;
+      player.points += 1; // +1 pt daily check-in reward
+    }
+
+    this.scheduleSave();
+    return this.getDailyDuel(playerId);
   }
 
   emitReaction(duelId: string, playerId: string, emoji: string): ReactionEvent | null {
@@ -1037,6 +1186,22 @@ class GameStore {
       }
     }
 
+    let series: SeriesSnapshot | null = null;
+    if (duel.seriesId) {
+      const p1W = duel.seriesP1Wins ?? 0;
+      const p2W = duel.seriesP2Wins ?? 0;
+      const myWins = role === "p2" ? p2W : p1W;
+      const opponentWins = role === "p2" ? p1W : p2W;
+      series = {
+        seriesId: duel.seriesId,
+        bestOf: 3,
+        round: duel.seriesRound ?? 1,
+        myWins,
+        opponentWins,
+        seriesWinnerRole: myWins >= 2 ? "me" : opponentWins >= 2 ? "opponent" : null,
+      };
+    }
+
     const stampMap = this.duelMetaNewStamps.get(duel.id);
     const achMap = this.duelMetaNewAchievements.get(duel.id);
 
@@ -1070,6 +1235,7 @@ class GameStore {
               : "bot"
             : "human"
           : null,
+      series,
       pickDeadlineAt: duel.pickDeadlineAt,
       clashDeadlineAt: duel.clashDeadlineAt,
       startedAt: duel.startedAt,
@@ -1123,18 +1289,42 @@ class GameStore {
     };
   }
 
+  private computePlayerTodayReturn(player: PlayerProfile, today: string): number | null {
+    const sym = player.todayPickDate === today ? player.todayPickSymbol : player.favoriteSymbol;
+    if (!sym) return null;
+    const dir: Direction =
+      player.todayPickDate === today && player.todayPickDirection
+        ? player.todayPickDirection
+        : "up";
+    const asset = getAsset(sym);
+    if (!asset) return null;
+    return Number(((dir === "up" ? 1 : -1) * asset.dayChangePct).toFixed(2));
+  }
+
   getLeaderboard(): {
     topPlayers: LeaderboardEntry[];
     hotStreaks: LeaderboardEntry[];
+    top10Consensus: TopPickConsensusItem[];
     recentDuels: RecentDuelItem[];
     onlineCount: number;
+    dateKey: string;
   } {
+    const today = getUtcDateKey();
     const humans = Object.values(this.state.players).filter((p) => !p.isBot);
 
-    const topPlayers: LeaderboardEntry[] = [...humans]
-      .sort((a, b) => b.points - a.points || b.elo - a.elo)
-      .slice(0, 50)
-      .map((p, idx) => ({
+    const sortedByPoints = [...humans].sort(
+      (a, b) => b.points - a.points || b.elo - a.elo
+    );
+
+    const toEntry = (p: PlayerProfile, idx: number): LeaderboardEntry => {
+      const hasToday = p.todayPickDate === today && Boolean(p.todayPickSymbol);
+      const sym = hasToday ? p.todayPickSymbol : p.favoriteSymbol;
+      const dir: Direction | null = hasToday
+        ? p.todayPickDirection
+        : sym
+          ? "up"
+          : null;
+      return {
         rank: idx + 1,
         id: p.id,
         handle: p.handle,
@@ -1145,30 +1335,64 @@ class GameStore {
         losses: p.losses,
         currentStreak: p.currentStreak,
         bestStreak: p.bestStreak,
-      }));
+        todayPickSymbol: sym,
+        todayPickDirection: dir,
+        todayReturnPct: this.computePlayerTodayReturn(p, today),
+      };
+    };
+
+    const topPlayers: LeaderboardEntry[] = sortedByPoints
+      .slice(0, 50)
+      .map(toEntry);
 
     const hotStreaks: LeaderboardEntry[] = [...humans]
       .filter((p) => p.currentStreak > 0)
       .sort((a, b) => b.currentStreak - a.currentStreak || b.points - a.points)
       .slice(0, 20)
-      .map((p, idx) => ({
-        rank: idx + 1,
-        id: p.id,
-        handle: p.handle,
-        countryCode: p.countryCode,
-        points: p.points,
-        elo: p.elo,
-        wins: p.wins,
-        losses: p.losses,
-        currentStreak: p.currentStreak,
-        bestStreak: p.bestStreak,
-      }));
+      .map(toEntry);
+
+    // Aggregate "What the Top 10 Picked Today"
+    const top10 = topPlayers.slice(0, 10);
+    const aggMap = new Map<
+      string,
+      { count: number; longCount: number; shortCount: number; retSum: number; handles: string[] }
+    >();
+
+    for (const row of top10) {
+      if (!row.todayPickSymbol) continue;
+      const existing = aggMap.get(row.todayPickSymbol) ?? {
+        count: 0,
+        longCount: 0,
+        shortCount: 0,
+        retSum: 0,
+        handles: [],
+      };
+      existing.count += 1;
+      if (row.todayPickDirection === "down") existing.shortCount += 1;
+      else existing.longCount += 1;
+      existing.retSum += row.todayReturnPct ?? 0;
+      existing.handles.push(row.handle);
+      aggMap.set(row.todayPickSymbol, existing);
+    }
+
+    const top10Consensus: TopPickConsensusItem[] = Array.from(aggMap.entries())
+      .map(([symbol, data]) => ({
+        symbol,
+        count: data.count,
+        longCount: data.longCount,
+        shortCount: data.shortCount,
+        avgReturnPct: Number((data.retSum / Math.max(1, data.count)).toFixed(2)),
+        pickedByHandles: data.handles,
+      }))
+      .sort((a, b) => b.count - a.count || b.avgReturnPct - a.avgReturnPct);
 
     return {
       topPlayers,
       hotStreaks,
+      top10Consensus,
       recentDuels: this.state.recentDuels.slice(0, 10),
       onlineCount: this.getOnlineCount(),
+      dateKey: today,
     };
   }
 }
