@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+.gitignore
+.env*
+.diamondhands-data.json
+*.log
+README.md
+DEPLOY.md

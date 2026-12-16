@@ -33,6 +33,10 @@ import {
   TIMEFRAME_CONFIG,
 } from "@/lib/scoring";
 import { getAsset, getUniverseForSource } from "@/lib/universe";
+import {
+  syncPlayerToSupabase,
+  syncSettledDuelToSupabase,
+} from "@/lib/store/supabase-sync";
 
 interface QueueTicket {
   id: string;
@@ -60,7 +64,8 @@ export interface DuelEventPayload {
   reaction?: ReactionEvent;
 }
 
-const DATA_FILE = path.join(process.cwd(), ".diamondhands-data.json");
+const DATA_DIR = process.env.DATA_DIR || process.cwd();
+const DATA_FILE = path.join(DATA_DIR, ".diamondhands-data.json");
 const REVEAL_MS = 2_000;
 const CLASH_MS = 5_000;
 
@@ -151,6 +156,7 @@ class GameStore {
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
         const tmp = `${DATA_FILE}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(this.state), "utf8");
         fs.renameSync(tmp, DATA_FILE);
@@ -935,6 +941,22 @@ class GameStore {
       });
       this.state.recentDuels = this.state.recentDuels.slice(0, 24);
     }
+
+    if (p1) syncPlayerToSupabase(p1);
+    if (p2) syncPlayerToSupabase(p2);
+    const winnerStampCountry =
+      duel.winnerId && stampMeta[duel.winnerId] ? stampMeta[duel.winnerId] : null;
+    syncSettledDuelToSupabase(
+      duel,
+      duel.winnerId && winnerStampCountry
+        ? {
+            playerId: duel.winnerId,
+            countryCode: winnerStampCountry,
+            winsAgainst:
+              this.state.stamps[duel.winnerId]?.[winnerStampCountry]?.winsAgainst ?? 1,
+          }
+        : null
+    );
 
     this.scheduleSave();
     this.emitter.emit("event", { type: "duel_updated", duelId: duel.id } satisfies DuelEventPayload);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ensureRequestPlayer, jsonWithSession } from "@/lib/api-session";
+import { checkRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { getGameStore } from "@/lib/store/game-store";
 import type { MarketMode, Timeframe } from "@/lib/types";
 
@@ -20,6 +21,14 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const rl = checkRateLimit(`invite:${getRequestIp(request)}`, 15, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many invite links created — try again shortly." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
+
   const { player, shouldSetCookie } = await ensureRequestPlayer();
   const body = (await request.json().catch(() => ({}))) as {
     timeframe?: Timeframe;

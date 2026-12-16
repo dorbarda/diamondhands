@@ -1,10 +1,16 @@
+import { NextResponse } from "next/server";
 import { ensureRequestPlayer, jsonWithSession } from "@/lib/api-session";
+import { checkRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { getGameStore } from "@/lib/store/game-store";
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const rl = checkRateLimit(`react:${getRequestIp(request)}`, 40, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Slow down reactions." }, { status: 429 });
+  }
   const { id } = await context.params;
   const { player, shouldSetCookie } = await ensureRequestPlayer();
   const body = (await request.json().catch(() => ({}))) as { emoji?: string };

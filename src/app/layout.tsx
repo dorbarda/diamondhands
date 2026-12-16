@@ -24,7 +24,16 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+function resolveMetadataBase(): URL {
+  const explicit = process.env.NEXT_PUBLIC_SITE_URL;
+  if (explicit) return new URL(explicit);
+  if (process.env.VERCEL_URL) return new URL(`https://${process.env.VERCEL_URL}`);
+  if (process.env.FLY_APP_NAME) return new URL(`https://${process.env.FLY_APP_NAME}.fly.dev`);
+  return new URL("http://localhost:3005");
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   title: "DiamondHands — Pick a stock. Hold your nerve.",
   description:
     "One tap matches you with a random rival worldwide for a 30-second, 1-minute, 1-hour, or 1-day stock & crypto duel. Call UP or DOWN, beat the tape, no sign-up.",
