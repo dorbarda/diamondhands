@@ -129,5 +129,17 @@ describe("game-store end-to-end multiplayer flows", () => {
     const view2 = await store.getDuelView(r2!.id, player.id);
     expect(view2?.series?.bestOf).toBe(3);
     expect(view2?.series?.round).toBe(2);
+
+    // Ephemeral rival chat: participant can send, outsider is blocked, only handle + country flag exposed
+    const sent = store.addChatMessage(r2!.id, player.id, "  good luck! 💎  ");
+    expect(sent?.text).toBe("good luck! 💎");
+    expect(sent?.senderCountry).toBe("IL");
+    expect(sent?.senderHandle).toBe(player.handle);
+
+    const outsider = store.getOrCreatePlayer(null, "FR");
+    expect(store.addChatMessage(r2!.id, outsider.id, "intruder")).toBeNull();
+
+    const updatedView = await store.getDuelView(r2!.id, player.id);
+    expect(updatedView?.chatMessages.some((m) => m.id === sent?.id)).toBe(true);
   });
 });

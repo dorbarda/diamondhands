@@ -12,11 +12,18 @@ export async function ensureRequestPlayer(): Promise<{
   shouldSetCookie: boolean;
 }> {
   const existingId = await readPlayerIdFromCookies();
-  const country = await detectCountryFromHeaders();
   const store = getGameStore();
-  const hadExisting = Boolean(existingId && store.getPlayer(existingId));
-  const player = store.getOrCreatePlayer(existingId, country);
-  return { player, shouldSetCookie: !hadExisting };
+  const existing = existingId ? store.getPlayer(existingId) : null;
+
+  // Detect country via IP on new players, or once for existing players who haven't manually picked a country
+  if (existing && (existing.countryManual || existing.countryAutoDetected)) {
+    store.touchPresence(existing.id);
+    return { player: existing, shouldSetCookie: false };
+  }
+
+  const { countryCode, detectedViaIp } = await detectCountryFromHeaders();
+  const player = store.getOrCreatePlayer(existingId, countryCode, detectedViaIp);
+  return { player, shouldSetCookie: !existing };
 }
 
 export function jsonWithSession(

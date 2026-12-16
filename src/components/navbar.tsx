@@ -5,6 +5,7 @@ import { Clock, Gem, Moon, Settings, Sun, Trophy } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { useApp } from "@/components/app-provider";
 import { ModalSheets } from "@/components/sheets/modal-sheets";
+import { countryCodeToFlag } from "@/lib/countries";
 
 export function Navbar() {
   const {
@@ -40,16 +41,26 @@ export function Navbar() {
             </div>
           </Link>
 
-          {/* Right: Vault button + 4 sharp architectural icon buttons */}
+          {/* Right: Vault button with detected country flag + 4 architectural icon buttons */}
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               id="nav-vault-btn"
               onClick={() => setOpenSheet("passport")}
               className="pill-control !h-9 !gap-1.5 !px-2.5 sm:!h-[38px] sm:!gap-2 sm:!px-3.5"
-              title="World Vault"
+              title={
+                player
+                  ? `${player.handle} (${player.countryCode}) — World Vault`
+                  : "World Vault"
+              }
             >
-              <Gem className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={2.2} />
+              {player ? (
+                <span className="text-[0.95rem] leading-none" aria-hidden="true">
+                  {countryCodeToFlag(player.countryCode)}
+                </span>
+              ) : (
+                <Gem className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={2.2} />
+              )}
               <span className="hidden sm:inline">Vault</span>
               {player && (
                 <span className="tabular font-mono-ticker rounded-md bg-[rgba(var(--ink-rgb),0.07)] px-1.5 py-0.5 text-[0.72rem] font-bold">

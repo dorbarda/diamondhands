@@ -18,6 +18,7 @@ import { useApp } from "@/components/app-provider";
 import { DualRaceChart, type RacePoint } from "@/components/dual-race-chart";
 import { TickerPicker } from "@/components/ticker-picker";
 import { TickerAvatar } from "@/components/ticker-avatar";
+import { RivalChatBox } from "@/components/rival-chat-box";
 import { countryCodeToFlag, getCountryInfo } from "@/lib/countries";
 import { getPriceSourceBadge } from "@/lib/market-hours";
 import {
@@ -28,7 +29,7 @@ import {
 } from "@/lib/scoring";
 import { formatShareText, renderMatchCardDataUrl } from "@/lib/share";
 import { playSound } from "@/lib/sound";
-import type { Direction, DuelView, ReactionEvent } from "@/lib/types";
+import type { ChatMessage, Direction, DuelView, ReactionEvent } from "@/lib/types";
 import {
   formatNumericPrice,
   getAsset,
@@ -79,8 +80,9 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const [oppLiveRet, setOppLiveRet] = useState<number>(0);
   const [racePoints, setRacePoints] = useState<RacePoint[]>([]);
 
-  // Reactions & UI actions
+  // Reactions, Chat & UI actions
   const [floating, setFloating] = useState<FloatingEmoji[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [copiedRecap, setCopiedRecap] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [findingNext, setFindingNext] = useState(false);
@@ -90,6 +92,12 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const settlingRef = useRef(false);
   const lastTickSecRef = useRef<number | null>(null);
   const myPlayerIdRef = useRef<string | null>(null);
+
+  const appendChatMessage = useCallback((msg: ChatMessage) => {
+    setChatMessages((prev) =>
+      prev.some((existing) => existing.id === msg.id) ? prev : [...prev.slice(-59), msg]
+    );
+  }, []);
 
   const fetchDuel = useCallback(async () => {
     try {
@@ -107,6 +115,9 @@ export function DuelArena({ duelId }: { duelId: string }) {
       setClockOffsetMs(serverTime - Date.now());
       myPlayerIdRef.current = data.duel.me?.id ?? null;
       setDuel(data.duel);
+      if (data.duel.chatMessages) {
+        setChatMessages(data.duel.chatMessages);
+      }
 
       if (data.duel.status === "settled" && !settledSoundPlayedRef.current) {
         settledSoundPlayedRef.current = true;
@@ -135,9 +146,15 @@ export function DuelArena({ duelId }: { duelId: string }) {
         const msg = JSON.parse(ev.data) as {
           type?: string;
           reaction?: ReactionEvent;
+          chatMessage?: ChatMessage;
         };
         if (msg.type === "duel_updated") {
           void fetchDuel();
+        } else if (msg.type === "chat" && msg.chatMessage) {
+          appendChatMessage(msg.chatMessage);
+          if (msg.chatMessage.senderId !== myPlayerIdRef.current) {
+            playSound("reaction", soundEnabled);
+          }
         } else if (msg.type === "reaction" && msg.reaction) {
           const r = msg.reaction;
           playSound("reaction", soundEnabled);
@@ -163,7 +180,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
       active = false;
       es.close();
     };
-  }, [duelId, fetchDuel, soundEnabled]);
+  }, [duelId, fetchDuel, appendChatMessage, soundEnabled]);
 
   const effectiveSymbol = useMemo(() => {
     if (selectedSymbol) return selectedSymbol;
@@ -536,28 +553,14 @@ export function DuelArena({ duelId }: { duelId: string }) {
             </span>
           </div>
 
-          {/* Right: Stranger */}
+          {/* Right: Rival (username + country flag only) */}
           <div className="flex items-center gap-2 text-right text-sm">
             <div className="leading-tight">
               <div className="font-bold">
-                {duel.opponent ? (
-                  <>
-                    {(duel.opponent.currentStreak ?? 0) >= 2 && (
-                      <span className="mr-1 text-xs text-[var(--up)]">
-                        🔥{duel.opponent.currentStreak}
-                      </span>
-                    )}
-                    {duel.opponent.handle}
-                  </>
-                ) : (
-                  "Waiting..."
-                )}
-              </div>
-              <div className="tabular text-[11px] text-[var(--muted)]">
-                {duel.opponent ? getCountryInfo(duel.opponent.countryCode).name : "Invite link"}
+                {duel.opponent ? duel.opponent.handle : "Waiting..."}
               </div>
             </div>
-            <span className="text-lg">
+            <span className="text-xl leading-none">
               {duel.opponent ? countryCodeToFlag(duel.opponent.countryCode) : "🌐"}
             </span>
           </div>
@@ -1034,6 +1037,17 @@ export function DuelArena({ duelId }: { duelId: string }) {
               </div>
             )}
           </div>
+        )}
+
+        {/* Compact Rival Chat Box (visible whenever paired — shows only username & country flag) */}
+        {duel.opponent && duel.status !== "waiting_invite" && (
+          <RivalChatBox
+            duelId={duel.id}
+            me={duel.me}
+            opponent={duel.opponent}
+            messages={chatMessages}
+            onMessageSent={appendChatMessage}
+          />
         )}
       </main>
     </div>

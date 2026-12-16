@@ -47,9 +47,21 @@ export interface PlayerProfile {
   todayPickDirection: Direction | null;
   todayPickDate: string | null; // YYYY-MM-DD UTC
   todayPickEntryPrice: number | null;
+  countryAutoDetected?: boolean;
+  countryManual?: boolean;
   isBot: boolean;
   createdAt: string;
   lastSeenAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  duelId: string;
+  senderId: string;
+  senderHandle: string;
+  senderCountry: string;
+  text: string;
+  createdAt: string;
 }
 
 export interface DuelPlayerSnapshot {
@@ -151,6 +163,7 @@ export interface DuelView {
   newAchievements: string[];
   opponentKind: "human" | "ghost" | "bot" | null; // revealed only once settled
   series: SeriesSnapshot | null;
+  chatMessages: ChatMessage[];
   pickDeadlineAt: string | null;
   clashDeadlineAt: string | null;
   startedAt: string | null;

@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { EventEmitter } from "events";
 import type {
+  ChatMessage,
   DailyDuelState,
   Direction,
   DuelPlayerSnapshot,
@@ -58,10 +59,11 @@ interface PersistedState {
 }
 
 export interface DuelEventPayload {
-  type: "duel_updated" | "reaction" | "queue_matched";
+  type: "duel_updated" | "reaction" | "queue_matched" | "chat";
   duelId?: string;
   queueId?: string;
   reaction?: ReactionEvent;
+  chatMessage?: ChatMessage;
 }
 
 const DATA_DIR = process.env.DATA_DIR || process.cwd();
@@ -128,6 +130,8 @@ class GameStore {
   private presence: Map<string, number> = new Map();
   private duelMetaNewStamps: Map<string, Record<string, string | null>> = new Map();
   private duelMetaNewAchievements: Map<string, Record<string, string[]>> = new Map();
+  private chatByDuel: Map<string, ChatMessage[]> = new Map();
+  private botChatReplies: Map<string, number> = new Map();
   public emitter = new EventEmitter();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -187,10 +191,21 @@ class GameStore {
     return Math.max(1, active);
   }
 
-  getOrCreatePlayer(existingId: string | null, detectedCountry: string): PlayerProfile {
+  getOrCreatePlayer(
+    existingId: string | null,
+    detectedCountry: string,
+    detectedViaIp = false
+  ): PlayerProfile {
     if (existingId && this.state.players[existingId]) {
+      const existing = this.state.players[existingId];
+      // Upgrade existing default country once when real IP country is detected and user didn't manually set one
+      if (detectedViaIp && !existing.countryManual && !existing.countryAutoDetected) {
+        existing.countryCode = detectedCountry || existing.countryCode;
+        existing.countryAutoDetected = true;
+        this.scheduleSave();
+      }
       this.touchPresence(existingId);
-      return this.state.players[existingId];
+      return existing;
     }
 
     const id = crypto.randomUUID();
@@ -212,6 +227,8 @@ class GameStore {
       todayPickDirection: null,
       todayPickDate: null,
       todayPickEntryPrice: null,
+      countryAutoDetected: detectedViaIp,
+      countryManual: false,
       isBot: false,
       createdAt: nowIso,
       lastSeenAt: nowIso,
@@ -243,6 +260,7 @@ class GameStore {
       const cleanCountry = updates.countryCode.trim().toUpperCase();
       if (/^[A-Z]{2}$/.test(cleanCountry)) {
         player.countryCode = cleanCountry;
+        player.countryManual = true;
       }
     }
     player.lastSeenAt = new Date().toISOString();
@@ -1118,6 +1136,83 @@ class GameStore {
     return event;
   }
 
+  addChatMessage(duelId: string, playerId: string, rawText: string): ChatMessage | null {
+    const duel = this.state.duels[duelId];
+    if (!duel) return null;
+    if (duel.player1Id !== playerId && duel.player2Id !== playerId) return null;
+
+    const sender = this.state.players[playerId];
+    if (!sender) return null;
+
+    const text = rawText
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180);
+    if (!text) return null;
+
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      duelId,
+      senderId: sender.id,
+      senderHandle: sender.handle,
+      senderCountry: sender.countryCode,
+      text,
+      createdAt: new Date().toISOString(),
+    };
+
+    const list = this.chatByDuel.get(duelId) ?? [];
+    list.push(msg);
+    if (list.length > 60) list.shift();
+    this.chatByDuel.set(duelId, list);
+
+    this.emitter.emit("event", {
+      type: "chat",
+      duelId,
+      chatMessage: msg,
+    } satisfies DuelEventPayload);
+
+    // Subtle natural reply when chatting against a bot/ghost rival (max 2 short replies per duel)
+    if (duel.p2IsBot && duel.player2Id && playerId === duel.player1Id) {
+      const botRepliesSoFar = this.botChatReplies.get(duelId) ?? 0;
+      const bot = this.state.players[duel.player2Id];
+      if (bot && botRepliesSoFar < 2) {
+        this.botChatReplies.set(duelId, botRepliesSoFar + 1);
+        const lower = text.toLowerCase();
+        const pool =
+          duel.status === "settled"
+            ? ["gg! 🤝", "rematch? 🔥", "close one!", "well played 💎"]
+            : lower.includes("hi") || lower.includes("hey") || lower.includes("gl")
+              ? ["gl! 💎", "hey! may the best ticker win", "gl hf 🚀"]
+              : ["bold call 👀", "holding strong 💎", "let's see what the tape says", "no blinking 🔥"];
+        const replyText = pool[Math.floor(Math.random() * pool.length)];
+
+        setTimeout(() => {
+          const replyMsg: ChatMessage = {
+            id: crypto.randomUUID(),
+            duelId,
+            senderId: bot.id,
+            senderHandle: bot.handle,
+            senderCountry: bot.countryCode,
+            text: replyText,
+            createdAt: new Date().toISOString(),
+          };
+          const current = this.chatByDuel.get(duelId) ?? [];
+          current.push(replyMsg);
+          if (current.length > 60) current.shift();
+          this.chatByDuel.set(duelId, current);
+          this.emitter.emit("event", {
+            type: "chat",
+            duelId,
+            chatMessage: replyMsg,
+          } satisfies DuelEventPayload);
+        }, 1100);
+      }
+    }
+
+    return msg;
+  }
+
   async getDuelRecord(duelId: string): Promise<DuelRecord | null> {
     const duel = this.state.duels[duelId];
     if (!duel) return null;
@@ -1258,6 +1353,7 @@ class GameStore {
             : "human"
           : null,
       series,
+      chatMessages: [...(this.chatByDuel.get(duel.id) ?? [])],
       pickDeadlineAt: duel.pickDeadlineAt,
       clashDeadlineAt: duel.clashDeadlineAt,
       startedAt: duel.startedAt,

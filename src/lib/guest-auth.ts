@@ -1,5 +1,6 @@
 import crypto from "crypto";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
+import { detectCountryFromRequest } from "@/lib/geo";
 
 export const SESSION_COOKIE_NAME = "diamondhands_session";
 
@@ -36,18 +37,11 @@ export async function readPlayerIdFromCookies(): Promise<string | null> {
   return verifySessionToken(raw);
 }
 
-export async function detectCountryFromHeaders(): Promise<string> {
-  const hdrs = await headers();
-  const candidate =
-    hdrs.get("x-vercel-ip-country") ||
-    hdrs.get("cf-ipcountry") ||
-    hdrs.get("x-country-code") ||
-    "";
-  const clean = candidate.trim().toUpperCase();
-  if (/^[A-Z]{2}$/.test(clean) && clean !== "XX" && clean !== "T1") {
-    return clean;
-  }
-  return "US";
+export async function detectCountryFromHeaders(): Promise<{
+  countryCode: string;
+  detectedViaIp: boolean;
+}> {
+  return detectCountryFromRequest();
 }
 
 export function buildSessionCookie(playerId: string, isHttps = false) {
