@@ -8,8 +8,8 @@
   --ink: #151513;
   --ink-rgb: 21, 21, 19;
   --muted: #68655e;
-  --line: #e2dfd6;
-  --field-line: #b4afa3;
+  --line: #e6e3db;
+  --field-line: #b8b3a7;
 
   --accent: #ff5a2f;
   --accent-top: #ff7048;
@@ -41,7 +41,7 @@
   --ink: #f5f4ef;
   --ink-rgb: 245, 244, 239;
   --muted: #9c988e;
-  --line: #2d2b27;
+  --line: #2c2a26;
   --field-line: #57544c;
 
   --accent: #ff5a2f;
@@ -72,44 +72,98 @@ body {
   min-height: 100%;
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-space-grotesk), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 16px;
-  line-height: 1.55;
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 15.5px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-/* Subtle asymmetric trading-floor wash: soft coral top-right + subtle emerald top-left */
+/* Subtle asymmetric trading-floor ambient wash */
 .floor-wash {
   position: fixed;
   inset: 0 0 auto 0;
-  height: 440px;
+  height: 420px;
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(48% 68% at 86% -12%, rgba(var(--accent-rgb), 0.17), transparent 70%),
-    radial-gradient(44% 62% at 14% -8%, rgba(var(--sage-rgb), 0.11), transparent 72%);
-}
-
-[data-theme="dark"] .floor-wash {
-  background:
-    radial-gradient(48% 68% at 86% -12%, rgba(var(--accent-rgb), 0.16), transparent 70%),
-    radial-gradient(44% 62% at 14% -8%, rgba(var(--sage-rgb), 0.10), transparent 72%);
+    radial-gradient(46% 64% at 88% -14%, rgba(var(--accent-rgb), 0.14), transparent 70%),
+    radial-gradient(42% 58% at 12% -10%, rgba(var(--sage-rgb), 0.10), transparent 72%);
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
+.font-display {
+  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
+}
+
 .font-mono-ticker {
   font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* TradingView-style subtle symbol badge (e.g. NVDA, BTCUSD) */
+.ticker-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(var(--ink-rgb), 0.065);
+  color: var(--ink);
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+/* Clean small USD suffix next to numeric prices */
+.unit-usd {
+  margin-left: 3px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+/* Crisp market card (matching attached reference cards) */
+.tv-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(var(--shadow-rgb), 0.03);
+}
+
+/* Section heading matching "Featured IPOs >" / "US yield curve >" */
+.section-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+/* Horizontal segmented dominance / momentum bar */
+.split-bar {
+  display: flex;
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(var(--ink-rgb), 0.08);
+  gap: 2px;
+}
+
 /* Crisp geometric Trading Floor display headline */
 .hero-title {
-  font-size: clamp(2.25rem, 8.2vw, 3.75rem);
+  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
+  font-size: clamp(2.2rem, 7.6vw, 3.55rem);
   font-weight: 700;
-  line-height: 1.02;
+  line-height: 1.03;
   letter-spacing: -0.04em;
   text-wrap: balance;
   color: var(--ink);
@@ -125,19 +179,20 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 54px;
-  padding: 14px 36px;
+  min-height: 52px;
+  padding: 13px 32px;
   border-radius: 12px;
   border: 2px solid var(--accent-edge);
   background: linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 52%, var(--accent-bottom) 100%);
   color: var(--accent-ink);
-  font-size: 1rem;
+  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
+  font-size: 0.98rem;
   font-weight: 700;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.01em;
   cursor: pointer;
   box-shadow:
     0 4px 0 var(--accent-edge),
-    0 14px 28px -14px rgba(var(--accent-rgb), 0.52);
+    0 14px 28px -14px rgba(var(--accent-rgb), 0.48);
   transition:
     transform var(--dur-press) var(--ease-out),
     box-shadow var(--dur-press) var(--ease-out),
@@ -149,14 +204,14 @@ body {
   transform: translateY(-2px);
   box-shadow:
     0 6px 0 var(--accent-edge),
-    0 18px 32px -14px rgba(var(--accent-rgb), 0.58);
+    0 18px 32px -14px rgba(var(--accent-rgb), 0.56);
 }
 
 .btn-coral:active:not(:disabled) {
   transform: translateY(2px);
   box-shadow:
     0 2px 0 var(--accent-edge),
-    0 8px 16px -12px rgba(var(--accent-rgb), 0.4);
+    0 8px 16px -12px rgba(var(--accent-rgb), 0.38);
 }
 
 .btn-coral:disabled {
@@ -168,7 +223,7 @@ body {
   min-height: 40px;
   padding: 8px 18px;
   border-radius: 10px;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   box-shadow: 0 3px 0 var(--accent-edge);
 }
 
@@ -189,7 +244,7 @@ body {
   padding: 4px;
   border-radius: 12px;
   border: 1px solid var(--line);
-  background: rgba(var(--ink-rgb), 0.045);
+  background: rgba(var(--ink-rgb), 0.04);
 }
 
 .segment-item {
@@ -198,12 +253,12 @@ body {
   justify-content: center;
   gap: 5px;
   height: 34px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
   transition: all var(--dur-small) var(--ease-out);
@@ -220,19 +275,18 @@ body {
   box-shadow: 0 2px 0 var(--accent-edge);
 }
 
-/* Architectural rounded-rect buttons & icon controls (distinct from soft ovals) */
 .pill-control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 38px;
-  padding: 0 13px;
+  height: 36px;
+  padding: 0 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: rgba(var(--card-rgb), 0.88);
+  background: rgba(var(--card-rgb), 0.92);
   color: var(--ink);
-  font-size: 0.85rem;
+  font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
   backdrop-filter: blur(8px);
@@ -244,7 +298,7 @@ body {
 
 .pill-control:hover {
   background: var(--card);
-  border-color: rgba(var(--ink-rgb), 0.35);
+  border-color: rgba(var(--ink-rgb), 0.32);
 }
 
 .pill-control:active {
@@ -253,7 +307,7 @@ body {
 
 .pill-control-active {
   border-color: var(--accent-edge);
-  background: rgba(var(--accent-rgb), 0.12);
+  background: rgba(var(--accent-rgb), 0.11);
   color: var(--ink);
 }
 
@@ -262,11 +316,11 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: rgba(var(--card-rgb), 0.88);
+  background: rgba(var(--card-rgb), 0.92);
   color: var(--ink);
   cursor: pointer;
   backdrop-filter: blur(8px);
@@ -278,25 +332,33 @@ body {
 
 .icon-circle:hover {
   background: var(--card);
-  border-color: rgba(var(--ink-rgb), 0.35);
+  border-color: rgba(var(--ink-rgb), 0.32);
 }
 
 .icon-circle:active {
   transform: scale(0.95);
 }
 
-/* Crisp Trading Floor ticket cards */
 .paper-card {
-  background: rgba(var(--card-rgb), 0.92);
+  background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 1px 2px rgba(var(--shadow-rgb), 0.04);
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(var(--shadow-rgb), 0.03);
 }
 
 .paper-card-dashed {
-  background: rgba(var(--card-rgb), 0.72);
+  background: rgba(var(--card-rgb), 0.78);
   border: 1.5px dashed var(--field-line);
-  border-radius: 14px;
+  border-radius: 16px;
+}
+
+/* Hide scrollbars on horizontal featured movers strip while keeping smooth scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @keyframes rise {

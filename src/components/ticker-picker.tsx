@@ -2,8 +2,10 @@
 
 import React, { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Dice5, Search } from "lucide-react";
+import { TickerAvatar } from "@/components/ticker-avatar";
+import { formatReturnPct } from "@/lib/scoring";
 import type { Direction, PriceSource } from "@/lib/types";
-import { getUniverseForSource } from "@/lib/universe";
+import { formatNumericPrice, getUniverseForSource } from "@/lib/universe";
 
 interface TickerPickerProps {
   priceSource: PriceSource;
@@ -62,16 +64,16 @@ export function TickerPicker({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Direction Toggle: UP (Long) vs DOWN (Short) */}
+      {/* Direction Toggle: LONG (UP) vs SHORT (DOWN) */}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
           id="dir-up-btn"
           disabled={disabled}
           onClick={() => onChangeDirection("up")}
-          className="flex h-12 items-center justify-center gap-2 rounded-xl border-2 font-bold transition"
+          className="flex h-11 items-center justify-center gap-2 rounded-xl border-2 text-sm font-bold transition"
           style={{
-            background: direction === "up" ? "var(--up-bg)" : "rgba(var(--card-rgb), 0.72)",
+            background: direction === "up" ? "var(--up-bg)" : "var(--card)",
             borderColor: direction === "up" ? "var(--up)" : "var(--line)",
             color: direction === "up" ? "var(--up)" : "var(--muted)",
           }}
@@ -85,9 +87,9 @@ export function TickerPicker({
           id="dir-down-btn"
           disabled={disabled}
           onClick={() => onChangeDirection("down")}
-          className="flex h-12 items-center justify-center gap-2 rounded-xl border-2 font-bold transition"
+          className="flex h-11 items-center justify-center gap-2 rounded-xl border-2 text-sm font-bold transition"
           style={{
-            background: direction === "down" ? "var(--down-bg)" : "rgba(var(--card-rgb), 0.72)",
+            background: direction === "down" ? "var(--down-bg)" : "var(--card)",
             borderColor: direction === "down" ? "var(--down)" : "var(--line)",
             color: direction === "down" ? "var(--down)" : "var(--muted)",
           }}
@@ -97,7 +99,7 @@ export function TickerPicker({
         </button>
       </div>
 
-      {/* Search + Random */}
+      {/* Search + Surprise */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
@@ -108,10 +110,10 @@ export function TickerPicker({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               priceSource === "live_crypto"
-                ? "Search BTC, SOL, DOGE..."
-                : "Search NVDA, TSLA, AAPL..."
+                ? "Search Bitcoin, SOL, DOGE..."
+                : "Search NVIDIA, Tesla, Apple..."
             }
-            className="h-10 w-full rounded-xl border border-[var(--line)] bg-[rgba(var(--card-rgb),0.85)] pl-9 pr-3 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent-edge)]"
+            className="h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] pl-9 pr-3 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent-edge)]"
           />
         </div>
         <button
@@ -119,7 +121,7 @@ export function TickerPicker({
           id="random-ticker-btn"
           disabled={disabled}
           onClick={pickRandom}
-          className="pill-control !h-10 !rounded-xl !px-3.5"
+          className="pill-control !h-10 !px-3.5"
           title="Pick a random ticker & direction"
         >
           <Dice5 className="h-4 w-4" />
@@ -146,10 +148,11 @@ export function TickerPicker({
         </div>
       )}
 
-      {/* Ticker Grid */}
-      <div className="grid max-h-[220px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-4">
+      {/* TradingView-style Ticker Rows Grid */}
+      <div className="grid max-h-[250px] grid-cols-1 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
         {filtered.map((asset) => {
           const active = selectedSymbol === asset.symbol;
+          const pos = asset.dayChangePct >= 0;
           return (
             <button
               key={asset.symbol}
@@ -157,21 +160,39 @@ export function TickerPicker({
               disabled={disabled}
               data-ticker={asset.symbol}
               onClick={() => onSelectSymbol(asset.symbol)}
-              className="flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition"
+              className="flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition"
               style={{
                 background: active
-                  ? "rgba(var(--accent-rgb), 0.28)"
-                  : "rgba(var(--card-rgb), 0.78)",
+                  ? "rgba(var(--accent-rgb), 0.10)"
+                  : "var(--card)",
                 borderColor: active ? "var(--accent-edge)" : "var(--line)",
                 boxShadow: active ? "0 2px 0 var(--accent-edge)" : "none",
               }}
             >
-              <span className="font-mono-ticker text-sm font-extrabold tracking-tight">
-                ${asset.symbol}
-              </span>
-              <span className="w-full truncate text-[11px] text-[var(--muted)]">
-                {asset.name}
-              </span>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <TickerAvatar symbol={asset.symbol} size={30} />
+                <div className="min-w-0">
+                  <div className="truncate text-[0.84rem] font-semibold leading-tight text-[var(--ink)]">
+                    {asset.name}
+                  </div>
+                  <span className="ticker-pill mt-1">
+                    {asset.kind === "crypto" ? `${asset.symbol}USD` : asset.symbol}
+                  </span>
+                </div>
+              </div>
+
+              <div className="shrink-0 text-right">
+                <div className="tabular text-[0.82rem] font-semibold text-[var(--ink)]">
+                  {formatNumericPrice(asset.refPrice)}
+                  <span className="unit-usd">USD</span>
+                </div>
+                <div
+                  className="tabular text-[0.74rem] font-medium"
+                  style={{ color: pos ? "var(--up)" : "var(--down)" }}
+                >
+                  {formatReturnPct(asset.dayChangePct)}
+                </div>
+              </div>
             </button>
           );
         })}

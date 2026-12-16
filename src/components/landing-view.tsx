@@ -1,25 +1,33 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  ChevronRight,
   Copy,
   Globe,
   Link2,
   Loader2,
-  Sparkles,
   X,
   Zap,
 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
 import { TickerPicker } from "@/components/ticker-picker";
+import { TickerAvatar } from "@/components/ticker-avatar";
+import { MiniSparkline } from "@/components/mini-sparkline";
 import { countryCodeToFlag } from "@/lib/countries";
 import { resolvePriceSource } from "@/lib/market-hours";
-import { formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
+import { computeBpsSpread, formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
 import { playSound } from "@/lib/sound";
 import type { Direction, MarketMode, RecentDuelItem, Timeframe } from "@/lib/types";
+import {
+  formatNumericPrice,
+  getAsset,
+  getAssetSparkline,
+  HOT_UNIVERSE,
+} from "@/lib/universe";
 
 const TIMEFRAMES: { id: Timeframe; label: string; pts: string }[] = [
   { id: "30s", label: "30s", pts: "+1" },
@@ -35,6 +43,8 @@ const MARKETS: { id: MarketMode; label: string }[] = [
   { id: "replay", label: "Replay Tape" },
 ];
 
+const FEATURED_SYMBOLS = ["NVDA", "TSLA", "BTC", "PLTR", "SOL", "AAPL", "MSTR", "ETH"];
+
 export function LandingView() {
   const router = useRouter();
   const { marketStatus, soundEnabled, refreshSession } = useApp();
@@ -42,7 +52,7 @@ export function LandingView() {
   const [timeframe, setTimeframe] = useState<Timeframe>("30s");
   const [marketMode, setMarketMode] = useState<MarketMode>("auto");
   const [searching, setSearching] = useState(false);
-  const [searchMessage, setSearchMessage] = useState("Looking for a stranger...");
+  const [searchMessage, setSearchMessage] = useState("Matching with a rival worldwide...");
   const [recentDuels, setRecentDuels] = useState<RecentDuelItem[]>([]);
 
   // Friend Invite state
@@ -57,6 +67,7 @@ export function LandingView() {
   const [asyncDirection, setAsyncDirection] = useState<Direction>("up");
   const [asyncSubmitting, setAsyncSubmitting] = useState(false);
 
+  const featuredScrollRef = useRef<HTMLDivElement | null>(null);
   const queueIdRef = useRef<string | null>(null);
   const sseRef = useRef<EventSource | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -81,7 +92,7 @@ export function LandingView() {
     fetch("/api/leaderboard", { cache: "no-store" })
       .then((r) => r.json())
       .then((d: { recentDuels?: RecentDuelItem[] }) => {
-        if (d.recentDuels) setRecentDuels(d.recentDuels.slice(0, 6));
+        if (d.recentDuels) setRecentDuels(d.recentDuels.slice(0, 5));
       })
       .catch(() => {});
 
@@ -114,9 +125,9 @@ export function LandingView() {
     }
   };
 
-  const startDuel = async () => {
-    if (timeframe === "1h" || timeframe === "1d") {
-      const resolved = resolvePriceSource(marketMode, timeframe);
+  const launchMatchmaking = async (tf: Timeframe, mode: MarketMode) => {
+    if (tf === "1h" || tf === "1d") {
+      const resolved = resolvePriceSource(mode, tf);
       setAsyncSymbol(resolved === "live_crypto" ? "BTC" : "NVDA");
       setAsyncDirection("up");
       setAsyncModalOpen(true);
@@ -130,7 +141,7 @@ export function LandingView() {
       const res = await fetch("/api/matchmaking/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ timeframe, marketMode }),
+        body: JSON.stringify({ timeframe: tf, marketMode: mode }),
       });
       const data = (await res.json()) as {
         matched?: boolean;
@@ -151,7 +162,6 @@ export function LandingView() {
       const qid = data.queueId;
       queueIdRef.current = qid;
 
-      // Subscribe via SSE for instant human match push
       const es = new EventSource(`/api/events?queueId=${encodeURIComponent(qid)}`);
       sseRef.current = es;
       es.onmessage = (ev) => {
@@ -165,7 +175,6 @@ export function LandingView() {
         }
       };
 
-      // Heartbeat + poll backup every 900ms
       pollTimerRef.current = setInterval(async () => {
         if (!queueIdRef.current) return;
         try {
@@ -185,7 +194,6 @@ export function LandingView() {
         }
       }, 900);
 
-      // 4-second Ghost/Bot fallback so players NEVER wait in a dead lobby
       fallbackTimerRef.current = setTimeout(async () => {
         if (queueIdRef.current !== qid) return;
         setSearchMessage("Locking in rival...");
@@ -208,6 +216,23 @@ export function LandingView() {
     } catch {
       setSearching(false);
     }
+  };
+
+  const startDuel = () => {
+    void launchMatchmaking(timeframe, marketMode);
+  };
+
+  const quickDuelFromAsset = (symbol: string, kind: "stock" | "crypto") => {
+    if (searching) return;
+    const nextMode: MarketMode = kind === "crypto" ? "crypto" : "stocks";
+    setMarketMode(nextMode);
+    if (timeframe === "1h" || timeframe === "1d") {
+      setAsyncSymbol(symbol);
+      setAsyncDirection("up");
+      setAsyncModalOpen(true);
+      return;
+    }
+    void launchMatchmaking(timeframe, nextMode);
   };
 
   const launchAsyncDuel = async () => {
@@ -268,6 +293,10 @@ export function LandingView() {
     setTimeout(() => setInviteCopied(false), 2000);
   };
 
+  const scrollFeaturedRight = () => {
+    featuredScrollRef.current?.scrollBy({ left: 260, behavior: "smooth" });
+  };
+
   const marketOpen = marketStatus?.isOpen ?? false;
   const resolvedPreviewSource =
     marketMode === "crypto"
@@ -283,258 +312,518 @@ export function LandingView() {
             : timeframe === "1h" || timeframe === "1d"
               ? "live_crypto"
               : "replay";
+
   const modeHint =
     resolvedPreviewSource === "live_stocks"
       ? "Live NYSE/NASDAQ quotes"
       : resolvedPreviewSource === "live_crypto"
         ? "Live 24/7 crypto quotes"
-        : "Real historical 1m stock tape (date hidden until bell)";
+        : "Real 1m stock tape (date hidden until bell)";
+
+  const featuredAssets = useMemo(
+    () =>
+      FEATURED_SYMBOLS.map((sym) => getAsset(sym)).filter(
+        (a): a is NonNullable<typeof a> => Boolean(a)
+      ),
+    []
+  );
+
+  const spotlightAsset =
+    resolvedPreviewSource === "live_crypto"
+      ? getAsset("BTC") ?? HOT_UNIVERSE[0]
+      : getAsset("NVDA") ?? HOT_UNIVERSE[0];
+  const spotlightSeries = useMemo(
+    () => getAssetSparkline(spotlightAsset.symbol, spotlightAsset.dayChangePct),
+    [spotlightAsset]
+  );
+
+  const secondaryRows = useMemo(() => {
+    const syms =
+      resolvedPreviewSource === "live_crypto"
+        ? ["ETH", "SOL", "DOGE"]
+        : ["TSLA", "AAPL", "BTC"];
+    return syms
+      .map((s) => getAsset(s))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a));
+  }, [resolvedPreviewSource]);
+
+  // Compute Long vs Short arena split from recent global duels
+  const arenaSplit = useMemo(() => {
+    if (recentDuels.length === 0) return { longPct: 62, shortPct: 38 };
+    let longs = 0;
+    let total = 0;
+    for (const d of recentDuels) {
+      total += 2;
+      if (d.winnerDirection === "up") longs += 1;
+      if (d.loserDirection === "up") longs += 1;
+    }
+    const longPct = Math.round((longs / Math.max(1, total)) * 100);
+    return { longPct, shortPct: 100 - longPct };
+  }, [recentDuels]);
 
   return (
     <div className="relative z-10 flex min-h-dvh flex-col">
       <Navbar />
 
-      {/* Main single-column centered Trading Floor hero */}
-      <main className="mx-auto flex w-full max-w-[660px] flex-1 flex-col items-center px-5 pb-14 pt-8 text-center sm:pt-12">
-        {/* Crisp Trading Floor Market Status Ticket */}
-        <div className="animate-rise inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-[0.74rem] font-medium text-[var(--muted)] shadow-xs">
-          <span
-            className="inline-block h-2 w-2 rounded-full"
-            style={{ background: marketStatus?.isOpen ? "var(--up)" : "var(--accent)" }}
-          />
-          <span>
-            {marketStatus?.isOpen
-              ? `NYSE / NASDAQ Open (${marketStatus.etTime})`
-              : "US Markets Closed"}
-          </span>
-          <span className="text-[var(--line)]">|</span>
-          <span className="font-mono-ticker font-bold text-[var(--ink)]">{modeHint}</span>
-        </div>
-
-        <h1 className="hero-title animate-rise delay-1 m-0 mt-5">
-          Pick a stock.{" "}
-          <span className="hero-accent-word">Hold your nerve.</span>
-        </h1>
-
-        <p className="animate-rise delay-2 mt-4 max-w-[46ch] text-[0.98rem] leading-[1.65] text-[var(--muted)]">
-          One tap pairs you with a rival anywhere in the world. Blind-pick a stock or crypto, call{" "}
-          <strong className="font-bold text-[var(--up)]">UP ▲</strong> or{" "}
-          <strong className="font-bold text-[var(--down)]">DOWN ▼</strong>, and race live on the tape. Zero sign-up.
-        </p>
-
-        {/* Primary Coral CTA + Segmented Control Console */}
-        <div className="paper-card animate-rise delay-3 mt-7 flex w-full max-w-[500px] flex-col items-center gap-4 p-4 sm:p-5">
-          {/* Segmented Timeframe Selector */}
-          <div className="flex w-full flex-col items-center gap-2.5">
-            <div
-              className="segment-bar w-full justify-between"
-              role="group"
-              aria-label="Duel timeframe"
-            >
-              {TIMEFRAMES.map((tf) => {
-                const active = timeframe === tf.id;
-                return (
-                  <button
-                    key={tf.id}
-                    type="button"
-                    id={`tf-${tf.id}-btn`}
-                    disabled={searching}
-                    onClick={() => setTimeframe(tf.id)}
-                    className={`segment-item flex-1 ${
-                      active ? "segment-item-active" : ""
-                    }`}
-                  >
-                    <span className="tabular font-mono-ticker font-bold">{tf.label}</span>
-                    <span className="tabular hidden text-[0.7rem] opacity-70 sm:inline">
-                      {tf.pts}pt
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Market Mode Pills */}
-            <div
-              className="flex flex-wrap items-center justify-center gap-1.5"
-              role="group"
-              aria-label="Market mode"
-            >
-              {MARKETS.map((m) => {
-                const active = marketMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    id={`market-${m.id}-btn`}
-                    disabled={searching}
-                    onClick={() => setMarketMode(m.id)}
-                    className={`pill-control !h-8 !px-3 !text-[0.78rem] ${
-                      active ? "pill-control-active" : ""
-                    }`}
-                  >
-                    {m.id === "auto" && <Globe className="h-3.5 w-3.5" />}
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+      <main className="mx-auto flex w-full max-w-[920px] flex-1 flex-col px-4 pb-14 pt-7 sm:px-5 sm:pt-10">
+        {/* Centered Hero + Instant Duel Console */}
+        <section className="mx-auto flex w-full max-w-[540px] flex-col items-center text-center">
+          <div className="animate-rise inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-[0.74rem] font-medium text-[var(--muted)]">
+            <span
+              className="inline-block h-2 w-2 rounded-full"
+              style={{ background: marketStatus?.isOpen ? "var(--up)" : "var(--accent)" }}
+            />
+            <span>
+              {marketStatus?.isOpen
+                ? `NYSE / NASDAQ Open (${marketStatus.etTime})`
+                : "US Markets Closed"}
+            </span>
+            <span className="text-[var(--line)]">|</span>
+            <span className="font-semibold text-[var(--ink)]">{modeHint}</span>
           </div>
 
-          {/* Primary Action Slot */}
-          <div className="flex min-h-[58px] w-full items-center justify-center">
-            {!searching ? (
-              <button
-                type="button"
-                id="start-duel-btn"
-                onClick={startDuel}
-                className="btn-coral w-full"
+          <h1 className="hero-title animate-rise delay-1 m-0 mt-4">
+            Pick a stock.{" "}
+            <span className="hero-accent-word">Hold your nerve.</span>
+          </h1>
+
+          <p className="animate-rise delay-2 mt-3.5 max-w-[46ch] text-[0.95rem] leading-[1.6] text-[var(--muted)]">
+            One tap pairs you with a rival worldwide. Pick a ticker, call{" "}
+            <strong className="font-semibold text-[var(--up)]">UP ▲</strong> or{" "}
+            <strong className="font-semibold text-[var(--down)]">DOWN ▼</strong>, and race live on the chart. Zero sign-up.
+          </p>
+
+          {/* Compact Duel Launch Card */}
+          <div className="tv-card animate-rise delay-3 mt-6 flex w-full flex-col items-center gap-3.5 p-4 sm:p-5">
+            <div className="flex w-full flex-col items-center gap-2.5">
+              <div
+                className="segment-bar w-full justify-between"
+                role="group"
+                aria-label="Duel timeframe"
               >
-                <Zap className="h-5 w-5" strokeWidth={2.4} />
-                <span>
-                  {timeframe === "1h" || timeframe === "1d"
-                    ? `Pick & Start ${timeframe} Contest`
-                    : "Enter a Duel"}
-                </span>
-              </button>
-            ) : (
-              <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
-                <div className="flex items-center gap-2.5 text-sm font-bold">
-                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                  <span>{searchMessage}</span>
-                </div>
+                {TIMEFRAMES.map((tf) => {
+                  const active = timeframe === tf.id;
+                  return (
+                    <button
+                      key={tf.id}
+                      type="button"
+                      id={`tf-${tf.id}-btn`}
+                      disabled={searching}
+                      onClick={() => setTimeframe(tf.id)}
+                      className={`segment-item flex-1 ${
+                        active ? "segment-item-active" : ""
+                      }`}
+                    >
+                      <span className="tabular font-bold">{tf.label}</span>
+                      <span className="tabular hidden text-[0.7rem] opacity-70 sm:inline">
+                        {tf.pts}pt
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className="flex flex-wrap items-center justify-center gap-1.5"
+                role="group"
+                aria-label="Market mode"
+              >
+                {MARKETS.map((m) => {
+                  const active = marketMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      id={`market-${m.id}-btn`}
+                      disabled={searching}
+                      onClick={() => setMarketMode(m.id)}
+                      className={`pill-control !h-8 !px-3 !text-[0.78rem] ${
+                        active ? "pill-control-active" : ""
+                      }`}
+                    >
+                      {m.id === "auto" && <Globe className="h-3.5 w-3.5" />}
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex min-h-[56px] w-full items-center justify-center">
+              {!searching ? (
                 <button
                   type="button"
-                  id="cancel-search-btn"
-                  onClick={cancelSearch}
-                  className="pill-control !h-8 !px-3 !text-xs"
+                  id="start-duel-btn"
+                  onClick={startDuel}
+                  className="btn-coral w-full"
                 >
-                  Cancel
+                  <Zap className="h-5 w-5" strokeWidth={2.4} />
+                  <span>
+                    {timeframe === "1h" || timeframe === "1d"
+                      ? `Pick & Start ${timeframe} Contest`
+                      : "Enter a Duel"}
+                  </span>
                 </button>
-              </div>
-            )}
+              ) : (
+                <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
+                  <div className="flex items-center gap-2.5 text-sm font-bold">
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                    <span>{searchMessage}</span>
+                  </div>
+                  <button
+                    type="button"
+                    id="cancel-search-btn"
+                    onClick={cancelSearch}
+                    className="pill-control !h-8 !px-3 !text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        </section>
 
-        <p className="animate-rise delay-3 mt-3 max-w-[44ch] text-[0.78rem] text-[var(--muted)]">
+        {/* SECTION 1: Featured Tickers Horizontal Strip (TradingView Featured IPOs style) */}
+        <section
+          aria-label="Featured tickers"
+          className="animate-rise delay-4 relative mt-10 w-full"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="section-heading m-0">
+              <span>Featured tickers</span>
+              <ChevronRight className="h-4 w-4 text-[var(--muted)]" strokeWidth={2.5} />
+            </h2>
+            <span className="text-xs font-medium text-[var(--muted)]">
+              Tap any ticker to jump into a duel
+            </span>
+          </div>
+
+          <div className="relative">
+            <div
+              ref={featuredScrollRef}
+              className="no-scrollbar flex gap-3 overflow-x-auto pb-1 pr-6"
+            >
+              {featuredAssets.map((asset) => {
+                const pos = asset.dayChangePct >= 0;
+                const spark = getAssetSparkline(asset.symbol, asset.dayChangePct);
+                return (
+                  <button
+                    key={asset.symbol}
+                    type="button"
+                    onClick={() => quickDuelFromAsset(asset.symbol, asset.kind)}
+                    className="tv-card group flex w-[212px] shrink-0 flex-col justify-between p-4 text-left transition hover:border-[var(--field-line)]"
+                  >
+                    {/* Top row: circular avatar + symbol + company name */}
+                    <div className="flex items-center gap-2.5">
+                      <TickerAvatar symbol={asset.symbol} size={36} />
+                      <div className="min-w-0">
+                        <div className="text-[0.9rem] font-semibold leading-tight text-[var(--ink)]">
+                          {asset.symbol}
+                        </div>
+                        <div className="truncate text-[0.76rem] text-[var(--muted)]">
+                          {asset.name}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mini TradingView area sparkline */}
+                    <div className="my-2.5">
+                      <MiniSparkline values={spark} positive={pos} height={32} />
+                    </div>
+
+                    {/* Bottom 2-column Last / Exchange & Change metrics */}
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <div>
+                        <div className="text-[0.7rem] text-[var(--muted)]">Last</div>
+                        <div className="tabular text-[0.86rem] font-semibold text-[var(--ink)]">
+                          {formatNumericPrice(asset.refPrice)}
+                          <span className="unit-usd">USD</span>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[0.7rem] text-[var(--muted)]">
+                          {asset.exchange}
+                        </div>
+                        <div
+                          className="tabular text-[0.86rem] font-semibold"
+                          style={{ color: pos ? "var(--up)" : "var(--down)" }}
+                        >
+                          {formatReturnPct(asset.dayChangePct)}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Subtle circular scroll-right chevron button (matches reference image 2) */}
+            <button
+              type="button"
+              onClick={scrollFeaturedRight}
+              aria-label="Scroll featured tickers"
+              className="hidden h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] shadow-md transition hover:scale-105 sm:flex"
+              style={{ position: "absolute", right: "-10px", top: "50%", transform: "translateY(-50%)" }}
+            >
+              <ChevronRight className="h-4 w-4" strokeWidth={2.5} />
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 2: 2-Column Market Pulse & Live Floor Duels (matches reference image 1) */}
+        <section
+          aria-label="Market pulse and live floor duels"
+          className="animate-rise delay-5 mt-5 grid grid-cols-1 gap-4 md:grid-cols-2"
+        >
+          {/* Left Card: Market Spotlight Chart + Long/Short Dominance Bar + Asset Rows */}
+          <div className="tv-card flex flex-col justify-between p-5">
+            <div>
+              {/* Header: Avatar + Name + Ticker Pill */}
+              <div className="flex items-center gap-2">
+                <TickerAvatar symbol={spotlightAsset.symbol} size={24} />
+                <span className="text-[0.94rem] font-semibold text-[var(--ink)]">
+                  {spotlightAsset.name}
+                </span>
+                <span className="ticker-pill">{spotlightAsset.symbol}</span>
+              </div>
+
+              {/* Price + USD + Percentage */}
+              <div className="mt-2.5">
+                <div className="tabular text-[1.12rem] font-semibold leading-tight text-[var(--ink)]">
+                  {formatNumericPrice(spotlightAsset.refPrice)}
+                  <span className="unit-usd">USD</span>
+                </div>
+                <div
+                  className="tabular mt-0.5 text-[0.88rem] font-medium"
+                  style={{
+                    color: spotlightAsset.dayChangePct >= 0 ? "var(--up)" : "var(--down)",
+                  }}
+                >
+                  {formatReturnPct(spotlightAsset.dayChangePct)}
+                </div>
+              </div>
+
+              {/* Lush Gradient-Filled Area Chart */}
+              <div className="mt-3">
+                <MiniSparkline
+                  values={spotlightSeries}
+                  positive={spotlightAsset.dayChangePct >= 0}
+                  height={92}
+                />
+                <div className="mt-1 text-center text-[0.72rem] text-[var(--muted)]">
+                  intraday session
+                </div>
+              </div>
+
+              {/* Arena Long vs Short Dominance Split Bar (Image 1 style) */}
+              <div className="mt-5 border-t border-[var(--line)] pt-4">
+                <div className="text-[0.86rem] font-semibold text-[var(--ink)]">
+                  Arena sentiment split
+                </div>
+                <div className="mt-2.5 flex items-center justify-between text-xs">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-[var(--muted)]">
+                      <span className="inline-block h-2 w-2 rounded-full bg-[var(--up)]" />
+                      <span>Long (UP)</span>
+                    </div>
+                    <div className="tabular mt-0.5 text-[0.94rem] font-semibold text-[var(--ink)]">
+                      {arenaSplit.longPct}.0%
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="flex items-center justify-end gap-1.5 text-[var(--muted)]">
+                      <span className="inline-block h-2 w-2 rounded-full bg-[var(--accent)]" />
+                      <span>Short (DOWN)</span>
+                    </div>
+                    <div className="tabular mt-0.5 text-[0.94rem] font-semibold text-[var(--ink)]">
+                      {arenaSplit.shortPct}.0%
+                    </div>
+                  </div>
+                </div>
+                <div className="split-bar mt-2.5">
+                  <div
+                    className="h-full rounded-l-full"
+                    style={{ width: `${arenaSplit.longPct}%`, background: "var(--up)" }}
+                  />
+                  <div
+                    className="h-full rounded-r-full"
+                    style={{ width: `${arenaSplit.shortPct}%`, background: "var(--accent)" }}
+                  />
+                </div>
+              </div>
+
+              {/* Clean Hairline-Divided Ticker Rows */}
+              <div className="mt-4 divide-y divide-[var(--line)]">
+                {secondaryRows.map((asset) => {
+                  const pos = asset.dayChangePct >= 0;
+                  return (
+                    <button
+                      key={asset.symbol}
+                      type="button"
+                      onClick={() => quickDuelFromAsset(asset.symbol, asset.kind)}
+                      className="flex w-full items-center justify-between py-3 text-left transition hover:opacity-80"
+                    >
+                      <div className="flex items-center gap-3">
+                        <TickerAvatar symbol={asset.symbol} size={34} />
+                        <div>
+                          <div className="text-[0.88rem] font-medium leading-tight text-[var(--ink)]">
+                            {asset.name}
+                          </div>
+                          <span className="ticker-pill mt-1">
+                            {asset.kind === "crypto" ? `${asset.symbol}USD` : asset.symbol}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="tabular text-[0.88rem] font-semibold text-[var(--ink)]">
+                          {formatNumericPrice(asset.refPrice)}
+                          <span className="unit-usd">USD</span>
+                        </div>
+                        <div
+                          className="tabular mt-0.5 text-[0.82rem] font-medium"
+                          style={{ color: pos ? "var(--up)" : "var(--down)" }}
+                        >
+                          {formatReturnPct(asset.dayChangePct)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Card: Live Floor Duels List + Spread Bars + Private 1v1 Ticket */}
+          <div className="tv-card flex flex-col justify-between p-5">
+            <div>
+              <div className="flex items-center justify-between">
+                <h2 className="section-heading m-0">
+                  <span>Live floor duels</span>
+                  <ChevronRight className="h-4 w-4 text-[var(--muted)]" strokeWidth={2.5} />
+                </h2>
+                <span className="text-xs font-medium text-[var(--muted)]">
+                  {TIMEFRAME_CONFIG[timeframe].label} · ±{TIMEFRAME_CONFIG[timeframe].points} pt
+                </span>
+              </div>
+
+              <div className="mt-3 divide-y divide-[var(--line)]">
+                {recentDuels.map((item) => {
+                  const winAsset = getAsset(item.winnerSymbol);
+                  const spreadBps = Math.abs(
+                    computeBpsSpread(item.winnerReturnPct, item.loserReturnPct)
+                  );
+                  const barFill = Math.min(88, Math.max(24, 30 + spreadBps * 0.55));
+                  return (
+                    <div key={item.id} className="py-3.5 first:pt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <TickerAvatar symbol={item.winnerSymbol} size={34} />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[0.88rem] font-semibold text-[var(--ink)]">
+                                {winAsset?.name ?? item.winnerSymbol}
+                              </span>
+                              <span className="ticker-pill">
+                                {item.winnerSymbol} {item.winnerDirection === "up" ? "▲" : "▼"}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[0.76rem] text-[var(--muted)]">
+                              {countryCodeToFlag(item.winnerCountry)} beat{" "}
+                              {countryCodeToFlag(item.loserCountry)} {item.loserSymbol}{" "}
+                              {item.loserDirection === "up" ? "▲" : "▼"} ·{" "}
+                              {item.timeframe}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <div
+                            className="tabular text-[0.9rem] font-semibold"
+                            style={{
+                              color: item.winnerReturnPct >= 0 ? "var(--up)" : "var(--down)",
+                            }}
+                          >
+                            {formatReturnPct(item.winnerReturnPct)}
+                          </div>
+                          <div className="tabular text-[0.74rem] font-medium text-[var(--accent)]">
+                            +{spreadBps} bps
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Thin spread progress bar (inspired by Image 1's corporate bonds spread bar) */}
+                      <div className="split-bar mt-2.5 !h-[5px]">
+                        <div
+                          className="h-full rounded-l-full"
+                          style={{ width: `${barFill}%`, background: "var(--up)" }}
+                        />
+                        <div
+                          className="h-full rounded-r-full"
+                          style={{ width: `${100 - barFill}%`, background: "var(--accent)" }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Bottom Action: Private 1v1 Friend Ticket */}
+            <div className="mt-4 border-t border-[var(--line)] pt-4">
+              {!inviteCode ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[0.82rem] font-semibold text-[var(--ink)]">
+                      Private 1v1 Ticket
+                    </div>
+                    <div className="text-[0.74rem] text-[var(--muted)]">
+                      Send a direct duel link to any friend.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="create-invite-btn"
+                    disabled={creatingInvite}
+                    onClick={handleCreateInvite}
+                    className="inline-flex items-center gap-1.5 text-[0.84rem] font-semibold text-[var(--accent)] transition hover:opacity-80"
+                  >
+                    <Link2 className="h-4 w-4" />
+                    <span>{creatingInvite ? "Creating..." : "Create invite link ›"}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={copyInviteAgain}
+                    className="font-mono-ticker inline-flex h-9 items-center gap-1.5 rounded-lg bg-[rgba(var(--ink-rgb),0.06)] px-3 text-xs font-bold text-[var(--ink)]"
+                  >
+                    <span>/d/{inviteCode}</span>
+                    {inviteCopied ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--up)]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    )}
+                  </button>
+                  {inviteDuelId && (
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/duel/${inviteDuelId}`)}
+                      className="btn-coral btn-coral-sm !min-h-[36px] !px-3.5 !text-xs"
+                    >
+                      Enter Lobby
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <p className="mt-6 text-center text-[0.75rem] text-[var(--muted)]">
           For fun &amp; bragging rights only — zero real money, not financial advice.
         </p>
-
-        {/* 2-Column Live Tape Feed */}
-        <section
-          aria-label="Recent global duels"
-          className="animate-rise delay-4 mt-9 w-full text-left"
-        >
-          <div className="mb-2.5 flex items-center justify-between px-1">
-            <span className="font-mono-ticker text-[0.68rem] font-bold uppercase tracking-[0.09em] text-[var(--muted)]">
-              Live Floor Tape
-            </span>
-            <span className="font-mono-ticker text-[0.72rem] text-[var(--muted)]">
-              {TIMEFRAME_CONFIG[timeframe].label} · ±{TIMEFRAME_CONFIG[timeframe].points} pt
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {recentDuels.map((item) => (
-              <div
-                key={item.id}
-                className="paper-card flex flex-col justify-between gap-1.5 px-3.5 py-2.5"
-              >
-                <div className="font-mono-ticker flex items-center justify-between text-[0.64rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
-                  <span>
-                    {item.timeframe} ·{" "}
-                    {item.priceSource === "live_crypto"
-                      ? "CRYPTO"
-                      : item.priceSource === "live_stocks"
-                        ? "LIVE"
-                        : "TAPE"}
-                  </span>
-                  <span>{item.isDraw ? "DRAW" : "SETTLED"}</span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-[0.86rem]">
-                  <span className="truncate font-bold">
-                    {countryCodeToFlag(item.winnerCountry)}{" "}
-                    <span className="font-mono-ticker">
-                      ${item.winnerSymbol} {item.winnerDirection === "up" ? "▲" : "▼"}
-                    </span>
-                  </span>
-                  <span
-                    className="tabular font-mono-ticker shrink-0 font-bold"
-                    style={{
-                      color: item.winnerReturnPct >= 0 ? "var(--up)" : "var(--down)",
-                    }}
-                  >
-                    {formatReturnPct(item.winnerReturnPct)}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-[0.76rem] text-[var(--muted)]">
-                  <span className="truncate">
-                    beat {countryCodeToFlag(item.loserCountry)}{" "}
-                    <span className="font-mono-ticker">
-                      ${item.loserSymbol} {item.loserDirection === "up" ? "▲" : "▼"}
-                    </span>
-                  </span>
-                  <span className="tabular font-mono-ticker shrink-0">
-                    {formatReturnPct(item.loserReturnPct)}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Private 1v1 Friend Challenge Box */}
-        <section className="animate-rise delay-5 paper-card-dashed mt-4 w-full px-4 py-3.5 text-left">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <div className="font-mono-ticker flex items-center gap-1.5 text-[0.66rem] font-bold uppercase tracking-[0.09em] text-[var(--muted)]">
-                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>Private 1v1 Ticket</span>
-              </div>
-              <p className="mt-0.5 text-[0.86rem] font-semibold text-[var(--ink)]">
-                Challenge a friend directly with a 1-tap duel link.
-              </p>
-            </div>
-
-            {!inviteCode ? (
-              <button
-                type="button"
-                id="create-invite-btn"
-                disabled={creatingInvite}
-                onClick={handleCreateInvite}
-                className="pill-control shrink-0"
-              >
-                <Link2 className="h-4 w-4" />
-                <span>{creatingInvite ? "Creating..." : "Create Invite Link"}</span>
-              </button>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={copyInviteAgain}
-                  className="font-mono-ticker inline-flex h-9 items-center gap-1.5 rounded-lg bg-[rgba(var(--ink-rgb),0.06)] px-3 text-xs font-bold text-[var(--ink)]"
-                >
-                  <span>/d/{inviteCode}</span>
-                  {inviteCopied ? (
-                    <Check className="h-3.5 w-3.5 text-[var(--up)]" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
-                  )}
-                </button>
-                {inviteDuelId && (
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/duel/${inviteDuelId}`)}
-                    className="btn-coral btn-coral-sm !min-h-[36px] !px-3.5 !text-xs"
-                  >
-                    Enter Lobby
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
       </main>
 
       {/* Minimal Footer */}
@@ -545,24 +834,24 @@ export function LandingView() {
       {/* 1h / 1d Async Duel Picker Modal */}
       {asyncModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(22,18,15,0.48)] p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(17,17,16,0.52)] p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
           onClick={() => setAsyncModalOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label={`Pick ticker for ${timeframe} duel`}
-            className="animate-sheet w-full max-w-[540px] rounded-t-[20px] border border-[var(--line)] bg-[var(--card)] p-5 text-[var(--ink)] shadow-2xl sm:rounded-[18px]"
+            className="animate-sheet w-full max-w-[560px] rounded-t-[20px] border border-[var(--line)] bg-[var(--card)] p-5 text-[var(--ink)] shadow-2xl sm:rounded-[16px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <h2 className="text-base font-bold">
+                <h2 className="font-display text-base font-bold">
                   Start a {TIMEFRAME_CONFIG[timeframe].label} (±
                   {TIMEFRAME_CONFIG[timeframe].points} pts)
                 </h2>
                 <p className="text-xs text-[var(--muted)]">
-                  Runs in the background — track live P&amp;L anytime in Active Duels.
+                  Runs in the background — track live P&amp;L anytime in Active Contests.
                 </p>
               </div>
               <button
@@ -585,7 +874,7 @@ export function LandingView() {
               submitting={asyncSubmitting}
               confirmLabel={
                 asyncSymbol
-                  ? `Lock $${asyncSymbol} ${asyncDirection === "up" ? "▲" : "▼"} for ${timeframe}`
+                  ? `Lock ${asyncSymbol} ${asyncDirection === "up" ? "▲" : "▼"} for ${timeframe}`
                   : "Select a ticker"
               }
             />

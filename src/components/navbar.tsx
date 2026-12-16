@@ -18,8 +18,8 @@ export function Navbar() {
 
   return (
     <>
-      <header className="relative z-20 w-full border-b border-[rgba(var(--ink-rgb),0.07)] bg-[rgba(var(--bg-rgb),0.72)] backdrop-blur-md">
-        <div className="mx-auto flex max-w-[780px] items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+      <header className="relative z-20 w-full border-b border-[rgba(var(--ink-rgb),0.07)] bg-[rgba(var(--bg-rgb),0.78)] backdrop-blur-md">
+        <div className="mx-auto flex max-w-[920px] items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
           {/* Left: Brand + Live Floor Indicator */}
           <Link
             href="/"

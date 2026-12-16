@@ -17,6 +17,7 @@ import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
 import { DualRaceChart, type RacePoint } from "@/components/dual-race-chart";
 import { TickerPicker } from "@/components/ticker-picker";
+import { TickerAvatar } from "@/components/ticker-avatar";
 import { countryCodeToFlag, getCountryInfo } from "@/lib/countries";
 import { getPriceSourceBadge } from "@/lib/market-hours";
 import {
@@ -28,7 +29,11 @@ import {
 import { formatShareText, renderMatchCardDataUrl } from "@/lib/share";
 import { playSound } from "@/lib/sound";
 import type { Direction, DuelView, ReactionEvent } from "@/lib/types";
-import { formatAssetPrice, getUniverseForSource } from "@/lib/universe";
+import {
+  formatNumericPrice,
+  getAsset,
+  getUniverseForSource,
+} from "@/lib/universe";
 
 const REACTIONS = ["🔥", "🚀", "💀", "😅", "👏"];
 
@@ -653,15 +658,18 @@ export function DuelArena({ duelId }: { duelId: string }) {
               Picks Revealed — Starting Bell!
             </span>
             <div className="grid w-full max-w-[480px] grid-cols-[1fr_auto_1fr] items-center gap-3">
-              <div className="rounded-2xl border-2 border-[var(--accent-edge)] bg-[var(--bg)] p-4">
+              <div className="flex flex-col items-center rounded-2xl border-2 border-[var(--accent-edge)] bg-[var(--bg)] p-4">
                 <div className="text-xs font-bold text-[var(--muted)]">
                   {countryCodeToFlag(duel.me?.countryCode)} YOU
                 </div>
-                <div className="font-mono-ticker mt-1 text-2xl font-black">
-                  ${duel.myPick.symbol}
+                {duel.myPick.symbol && (
+                  <TickerAvatar symbol={duel.myPick.symbol} size={42} className="mt-2" />
+                )}
+                <div className="font-mono-ticker mt-1.5 text-xl font-black">
+                  {duel.myPick.symbol}
                 </div>
                 <div
-                  className="mt-1 text-xs font-extrabold"
+                  className="mt-0.5 text-xs font-extrabold"
                   style={{
                     color: duel.myPick.direction === "up" ? "var(--up)" : "var(--down)",
                   }}
@@ -674,15 +682,18 @@ export function DuelArena({ duelId }: { duelId: string }) {
                 VS
               </div>
 
-              <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
+              <div className="flex flex-col items-center rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
                 <div className="text-xs font-bold text-[var(--muted)]">
                   {countryCodeToFlag(duel.opponent?.countryCode)} RIVAL
                 </div>
-                <div className="font-mono-ticker mt-1 text-2xl font-black">
-                  ${duel.opponentPick.symbol}
+                {duel.opponentPick.symbol && (
+                  <TickerAvatar symbol={duel.opponentPick.symbol} size={42} className="mt-2" />
+                )}
+                <div className="font-mono-ticker mt-1.5 text-xl font-black">
+                  {duel.opponentPick.symbol}
                 </div>
                 <div
-                  className="mt-1 text-xs font-extrabold"
+                  className="mt-0.5 text-xs font-extrabold"
                   style={{
                     color:
                       duel.opponentPick.direction === "up" ? "var(--up)" : "var(--down)",
@@ -868,34 +879,55 @@ export function DuelArena({ duelId }: { duelId: string }) {
               </div>
             )}
 
-            {/* Live Lead Spread Pill */}
-            <div className="flex justify-center">
-              <span
-                className="tabular font-mono-ticker inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1 text-xs font-extrabold"
-                style={{
-                  background:
-                    bpsSpread > 0
-                      ? "var(--up-bg)"
-                      : bpsSpread < 0
-                        ? "var(--down-bg)"
-                        : "rgba(var(--ink-rgb), 0.08)",
-                  color:
-                    bpsSpread > 0
-                      ? "var(--up)"
-                      : bpsSpread < 0
-                        ? "var(--down)"
-                        : "var(--ink)",
-                }}
-              >
-                {bpsSpread > 0
-                  ? `LEADING BY +${bpsSpread} bps`
-                  : bpsSpread < 0
-                    ? `TRAILING BY ${bpsSpread} bps`
-                    : "DEAD EVEN (0 bps)"}
-              </span>
+            {/* Live Lead Spread Pill + Dynamic Momentum Split Bar */}
+            <div className="tv-card flex flex-col gap-2 px-4 py-3">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span className="tabular text-[var(--up)]">
+                  YOU {formatReturnPct(displayMyRet)}
+                </span>
+                <span
+                  className="tabular rounded-md px-2.5 py-0.5 text-[11px] font-bold"
+                  style={{
+                    background:
+                      bpsSpread > 0
+                        ? "var(--up-bg)"
+                        : bpsSpread < 0
+                          ? "var(--down-bg)"
+                          : "rgba(var(--ink-rgb), 0.07)",
+                    color:
+                      bpsSpread > 0
+                        ? "var(--up)"
+                        : bpsSpread < 0
+                          ? "var(--down)"
+                          : "var(--ink)",
+                  }}
+                >
+                  {bpsSpread > 0
+                    ? `LEADING BY +${bpsSpread} bps`
+                    : bpsSpread < 0
+                      ? `TRAILING BY ${bpsSpread} bps`
+                      : "DEAD EVEN (0 bps)"}
+                </span>
+                <span className="tabular text-[var(--down)]">
+                  RIVAL {formatReturnPct(displayOppRet)}
+                </span>
+              </div>
+              <div className="split-bar !h-[6px]">
+                <div
+                  className="h-full rounded-l-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(86, Math.max(14, 50 + bpsSpread * 0.45))}%`,
+                    background: "var(--up)",
+                  }}
+                />
+                <div
+                  className="h-full flex-1 rounded-r-full transition-all duration-300"
+                  style={{ background: "var(--down)" }}
+                />
+              </div>
             </div>
 
-            {/* Dual-Ticker Live Sparkline Chart */}
+            {/* Dual-Ticker Live Area Chart */}
             <DualRaceChart
               points={
                 racePoints.length > 0
@@ -905,13 +937,14 @@ export function DuelArena({ duelId }: { duelId: string }) {
                       { t: 1, myRet: displayMyRet, oppRet: displayOppRet },
                     ]
               }
-              myLabel={`YOU ($${duel.myPick.symbol} ${duel.myPick.direction === "up" ? "▲" : "▼"})`}
-              oppLabel={`RIVAL ($${duel.opponentPick.symbol} ${duel.opponentPick.direction === "up" ? "▲" : "▼"})`}
+              myLabel={`YOU (${duel.myPick.symbol} ${duel.myPick.direction === "up" ? "▲" : "▼"})`}
+              oppLabel={`RIVAL (${duel.opponentPick.symbol} ${duel.opponentPick.direction === "up" ? "▲" : "▼"})`}
+              timeframeCaption={`${TIMEFRAME_CONFIG[duel.timeframe].label.toLowerCase()} · ${badge.label.toLowerCase()}`}
               theme={theme}
             />
 
             {/* Side-by-Side Live Matchup Cards */}
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <MatchupSideCard
                 title="YOU"
                 country={duel.me?.countryCode ?? "US"}
@@ -944,7 +977,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
 
             {/* Bottom Reaction Bar during Live Duel */}
             {duel.status === "live" && (
-              <div className="paper-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+              <div className="tv-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
                 <div className="flex items-center gap-1.5">
                   <span className="mr-1 hidden text-xs font-semibold text-[var(--muted)] sm:inline">
                     React:
@@ -998,40 +1031,64 @@ function MatchupSideCard({
   returnPct: number;
   highlight: boolean;
 }) {
+  const asset = getAsset(symbol);
   return (
     <div
-      className="paper-card flex flex-col gap-1 p-3.5 transition"
+      className="tv-card flex flex-col gap-3 p-4 transition"
       style={{
         borderColor: highlight ? "var(--accent-edge)" : "var(--line)",
-        boxShadow: highlight ? "0 3px 0 var(--accent-edge)" : "none",
+        boxShadow: highlight ? "0 3px 0 var(--accent-edge)" : undefined,
       }}
     >
-      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
-        <span>
-          {countryCodeToFlag(country)} {title}
-        </span>
-        <span
-          style={{ color: direction === "up" ? "var(--up)" : "var(--down)" }}
-        >
-          {direction === "up" ? "LONG ▲" : "SHORT ▼"}
-        </span>
-      </div>
+      {/* Top row: TickerAvatar + Asset Name + Ticker Pill + Live Return */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <TickerAvatar symbol={symbol} size={36} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[0.92rem] font-semibold text-[var(--ink)]">
+                {asset?.name ?? symbol}
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span className="ticker-pill">{symbol}</span>
+              <span
+                className="text-[0.72rem] font-bold"
+                style={{ color: direction === "up" ? "var(--up)" : "var(--down)" }}
+              >
+                {direction === "up" ? "LONG ▲" : "SHORT ▼"}
+              </span>
+              <span className="text-[0.72rem] text-[var(--muted)]">
+                · {countryCodeToFlag(country)} {title}
+              </span>
+            </div>
+          </div>
+        </div>
 
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="font-mono-ticker text-lg font-black sm:text-xl">
-          ${symbol}
-        </span>
-        <span
-          className="tabular text-lg font-black sm:text-xl"
+        <div
+          className="tabular shrink-0 text-right text-lg font-bold"
           style={{ color: returnPct >= 0 ? "var(--up)" : "var(--down)" }}
         >
           {formatReturnPct(returnPct)}
-        </span>
+        </div>
       </div>
 
-      <div className="tabular flex items-center justify-between text-[11px] text-[var(--muted)]">
-        <span>In: {entryPrice !== null ? formatAssetPrice(entryPrice) : "—"}</span>
-        <span>Now: {currentPrice !== null ? formatAssetPrice(currentPrice) : "—"}</span>
+      {/* Bottom 2-column Last & Entry metrics (matching Image 2 card footer) */}
+      <div className="grid grid-cols-2 gap-2 border-t border-[var(--line)] pt-2.5">
+        <div>
+          <div className="text-[0.7rem] text-[var(--muted)]">Entry</div>
+          <div className="tabular text-[0.86rem] font-semibold text-[var(--ink)]">
+            {entryPrice !== null ? formatNumericPrice(entryPrice) : "—"}
+            <span className="unit-usd">USD</span>
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="text-[0.7rem] text-[var(--muted)]">Last</div>
+          <div className="tabular text-[0.86rem] font-semibold text-[var(--ink)]">
+            {currentPrice !== null ? formatNumericPrice(currentPrice) : "—"}
+            <span className="unit-usd">USD</span>
+          </div>
+        </div>
       </div>
     </div>
   );

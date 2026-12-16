@@ -21,11 +21,13 @@ export interface TickerAsset {
   symbol: string;
   name: string;
   kind: AssetKind;
+  exchange: "NASDAQ" | "NYSE" | "CRYPTO";
   category: "AI & Chips" | "Big Tech" | "High Beta" | "ETF" | "Crypto";
   yahooSymbol: string;
   binanceSymbol?: string;
   coinbasePair?: string;
   refPrice: number;
+  dayChangePct: number;
 }
 
 export interface PlayerProfile {
