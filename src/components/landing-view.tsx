@@ -6,7 +6,6 @@ import {
   Check,
   ChevronRight,
   Copy,
-  Globe,
   Link2,
   Loader2,
   X,
@@ -47,13 +46,6 @@ const TIMEFRAMES: { id: Timeframe; label: string; pts: string }[] = [
   { id: "1d", label: "1d", pts: "+3" },
 ];
 
-const MARKETS: { id: MarketMode; label: string }[] = [
-  { id: "auto", label: "Auto 24/7" },
-  { id: "stocks", label: "US Stocks" },
-  { id: "crypto", label: "Crypto" },
-  { id: "replay", label: "Replay Tape" },
-];
-
 const FEATURED_SYMBOLS = ["NVDA", "TSLA", "BTC", "PLTR", "SOL", "AAPL", "MSTR", "ETH"];
 
 export function LandingView() {
@@ -61,7 +53,7 @@ export function LandingView() {
   const { player, marketStatus, soundEnabled, refreshSession } = useApp();
 
   const [timeframe, setTimeframe] = useState<Timeframe>("30s");
-  const [marketMode, setMarketMode] = useState<MarketMode>("auto");
+  const [asyncMarketMode, setAsyncMarketMode] = useState<MarketMode>("auto");
   const [searching, setSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState("Matching with a rival worldwide...");
   const [recentDuels, setRecentDuels] = useState<RecentDuelItem[]>([]);
@@ -268,13 +260,14 @@ export function LandingView() {
   };
 
   const startDuel = () => {
-    void launchMatchmaking(timeframe, marketMode);
+    setAsyncMarketMode("auto");
+    void launchMatchmaking(timeframe, "auto");
   };
 
   const quickDuelFromAsset = (symbol: string, kind: "stock" | "crypto") => {
     if (searching) return;
-    const nextMode: MarketMode = kind === "crypto" ? "crypto" : "stocks";
-    setMarketMode(nextMode);
+    const nextMode: MarketMode = kind === "crypto" ? "crypto" : "auto";
+    setAsyncMarketMode(nextMode);
     if (timeframe === "1h" || timeframe === "1d") {
       setAsyncSymbol(symbol);
       setAsyncDirection("up");
@@ -293,7 +286,7 @@ export function LandingView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           timeframe,
-          marketMode,
+          marketMode: asyncMarketMode,
           symbol: asyncSymbol,
           direction: asyncDirection,
         }),
@@ -317,7 +310,7 @@ export function LandingView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           timeframe: timeframe === "1h" || timeframe === "1d" ? "30s" : timeframe,
-          marketMode,
+          marketMode: "auto",
         }),
       });
       const data = (await res.json()) as { duelId?: string; inviteCode?: string };
@@ -348,26 +341,17 @@ export function LandingView() {
 
   const marketOpen = marketStatus?.isOpen ?? false;
   const resolvedPreviewSource =
-    marketMode === "crypto"
+    asyncMarketMode === "crypto"
       ? "live_crypto"
-      : marketMode === "replay"
-        ? "replay"
-        : marketMode === "stocks"
-          ? marketOpen
-            ? "live_stocks"
-            : "replay"
-          : marketOpen
-            ? "live_stocks"
-            : timeframe === "1h" || timeframe === "1d"
-              ? "live_crypto"
-              : "replay";
+      : marketOpen
+        ? "live_stocks"
+        : timeframe === "1h" || timeframe === "1d"
+          ? "live_crypto"
+          : "replay";
 
-  const modeHint =
-    resolvedPreviewSource === "live_stocks"
-      ? "Live NYSE/NASDAQ quotes"
-      : resolvedPreviewSource === "live_crypto"
-        ? "Live 24/7 crypto quotes"
-        : "Real 1m stock tape (date hidden until bell)";
+  const statusLabel = marketOpen
+    ? `Markets Open (${marketStatus?.etTime}) · Live US Stocks`
+    : "Play 24/7 · Live Crypto & After-Hours Stocks";
 
   const featuredAssets = useMemo(
     () =>
@@ -378,7 +362,7 @@ export function LandingView() {
   );
 
   const spotlightAsset =
-    resolvedPreviewSource === "live_crypto"
+    !marketOpen && (timeframe === "1h" || timeframe === "1d")
       ? getAsset("BTC") ?? HOT_UNIVERSE[0]
       : getAsset("NVDA") ?? HOT_UNIVERSE[0];
   const spotlightSeries = useMemo(
@@ -388,13 +372,13 @@ export function LandingView() {
 
   const secondaryRows = useMemo(() => {
     const syms =
-      resolvedPreviewSource === "live_crypto"
+      !marketOpen && (timeframe === "1h" || timeframe === "1d")
         ? ["ETH", "SOL", "DOGE"]
         : ["TSLA", "AAPL", "BTC"];
     return syms
       .map((s) => getAsset(s))
       .filter((a): a is NonNullable<typeof a> => Boolean(a));
-  }, [resolvedPreviewSource]);
+  }, [marketOpen, timeframe]);
 
   // Compute Long vs Short arena split from recent global duels
   const arenaSplit = useMemo(() => {
@@ -420,15 +404,9 @@ export function LandingView() {
           <div className="animate-rise inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-[0.74rem] font-medium text-[var(--muted)]">
             <span
               className="inline-block h-2 w-2 rounded-full"
-              style={{ background: marketStatus?.isOpen ? "var(--up)" : "var(--accent)" }}
+              style={{ background: marketOpen ? "var(--up)" : "var(--accent)" }}
             />
-            <span>
-              {marketStatus?.isOpen
-                ? `NYSE / NASDAQ Open (${marketStatus.etTime})`
-                : "US Markets Closed"}
-            </span>
-            <span className="text-[var(--line)]">|</span>
-            <span className="font-semibold text-[var(--ink)]">{modeHint}</span>
+            <span className="font-semibold text-[var(--ink)]">{statusLabel}</span>
           </div>
 
           <h1 className="hero-title animate-rise delay-1 m-0 mt-4">
@@ -442,60 +420,33 @@ export function LandingView() {
             <strong className="font-semibold text-[var(--down)]">DOWN ▼</strong>, and race live on the chart. Zero sign-up.
           </p>
 
-          {/* Compact Duel Launch Card */}
+          {/* Compact Duel Launch Card — Just Timeframe + 1-Tap CTA */}
           <div className="tv-card animate-rise delay-3 mt-6 flex w-full flex-col items-center gap-3.5 p-4 sm:p-5">
-            <div className="flex w-full flex-col items-center gap-2.5">
-              <div
-                className="segment-bar w-full justify-between"
-                role="group"
-                aria-label="Duel timeframe"
-              >
-                {TIMEFRAMES.map((tf) => {
-                  const active = timeframe === tf.id;
-                  return (
-                    <button
-                      key={tf.id}
-                      type="button"
-                      id={`tf-${tf.id}-btn`}
-                      disabled={searching}
-                      onClick={() => setTimeframe(tf.id)}
-                      className={`segment-item flex-1 ${
-                        active ? "segment-item-active" : ""
-                      }`}
-                    >
-                      <span className="tabular font-bold">{tf.label}</span>
-                      <span className="tabular hidden text-[0.7rem] opacity-70 sm:inline">
-                        {tf.pts}pt
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div
-                className="flex flex-wrap items-center justify-center gap-1.5"
-                role="group"
-                aria-label="Market mode"
-              >
-                {MARKETS.map((m) => {
-                  const active = marketMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      id={`market-${m.id}-btn`}
-                      disabled={searching}
-                      onClick={() => setMarketMode(m.id)}
-                      className={`pill-control !h-8 !px-3 !text-[0.78rem] ${
-                        active ? "pill-control-active" : ""
-                      }`}
-                    >
-                      {m.id === "auto" && <Globe className="h-3.5 w-3.5" />}
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div
+              className="segment-bar w-full justify-between"
+              role="group"
+              aria-label="Duel timeframe"
+            >
+              {TIMEFRAMES.map((tf) => {
+                const active = timeframe === tf.id;
+                return (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    id={`tf-${tf.id}-btn`}
+                    disabled={searching}
+                    onClick={() => setTimeframe(tf.id)}
+                    className={`segment-item flex-1 ${
+                      active ? "segment-item-active" : ""
+                    }`}
+                  >
+                    <span className="tabular font-bold">{tf.label}</span>
+                    <span className="tabular hidden text-[0.7rem] opacity-70 sm:inline">
+                      {tf.pts}pt
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex min-h-[56px] w-full items-center justify-center">
