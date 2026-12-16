@@ -1,10 +1,10 @@
 import crypto from "crypto";
 import { cookies, headers } from "next/headers";
 
-export const SESSION_COOKIE_NAME = "twotickers_session";
+export const SESSION_COOKIE_NAME = "diamondhands_session";
 
 function getSecret(): string {
-  return process.env.SESSION_SECRET || "twotickers-dev-secret-change-in-production";
+  return process.env.SESSION_SECRET || "diamondhands-dev-secret-change-in-production";
 }
 
 export function signPlayerId(playerId: string): string {

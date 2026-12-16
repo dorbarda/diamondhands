@@ -109,22 +109,22 @@ export function ModalSheets() {
   };
 
   const titleMap: Record<Exclude<typeof openSheet, null>, string> = {
-    passport: "Trader Passport",
+    passport: "World Vault",
     leaderboard: "Global Leaderboard",
-    active: "Active 1h & 1d Duels",
+    active: "Active 1h & 1d Contests",
     settings: "Profile & Settings",
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(22,18,15,0.48)] p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(17,17,16,0.52)] p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
       onClick={() => setOpenSheet(null)}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={titleMap[openSheet]}
-        className="animate-sheet flex max-h-[85dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-[20px] border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] shadow-2xl sm:rounded-[18px]"
+        className="animate-sheet flex max-h-[85dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-[20px] border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] shadow-2xl sm:rounded-[16px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -148,11 +148,11 @@ export function ModalSheets() {
             <div className="space-y-4">
               {loading && !passport ? (
                 <p className="py-8 text-center text-sm text-[var(--muted)]">
-                  Opening passport...
+                  Opening World Vault...
                 </p>
               ) : passport ? (
                 <>
-                  {/* Passport summary banner */}
+                  {/* Vault summary banner */}
                   <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
@@ -164,25 +164,25 @@ export function ModalSheets() {
                             {passport.player.handle}
                           </div>
                           <div className="text-xs text-[var(--muted)]">
-                            {passport.stamps.length} of {passport.totalCountries} flags stamped
+                            {passport.stamps.length} of {passport.totalCountries} country flags collected
                           </div>
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="tabular text-xl font-black">
+                        <div className="tabular font-mono-ticker text-xl font-black">
                           {passport.player.points >= 0
                             ? `+${passport.player.points}`
                             : passport.player.points}{" "}
                           <span className="text-xs font-semibold text-[var(--muted)]">pts</span>
                         </div>
-                        <div className="tabular text-xs font-semibold text-[var(--muted)]">
+                        <div className="tabular font-mono-ticker text-xs font-semibold text-[var(--muted)]">
                           Elo {passport.player.elo}
                         </div>
                       </div>
                     </div>
 
                     <div className="mt-4 grid grid-cols-4 gap-2 text-center">
-                      <StatBox label="Continents" value={String(passport.continentsUnlocked)} />
+                      <StatBox label="Regions" value={String(passport.continentsUnlocked)} />
                       <StatBox label="Duels" value={String(passport.totalDuels)} />
                       <StatBox label="Streak" value={`🔥 ${passport.player.currentStreak}`} />
                       <StatBox label="Best" value={String(passport.player.bestStreak)} />
@@ -218,7 +218,7 @@ export function ModalSheets() {
                     <div>
                       {passport.stamps.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--muted)]">
-                          Win a duel against a stranger to stamp their country flag in your Passport!
+                          Beat a rival from another country to unlock their flag in your World Vault!
                         </div>
                       ) : (
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -527,7 +527,7 @@ export function ModalSheets() {
                 <span className="text-xs text-[var(--muted)]">
                   No account required — saved to this browser.
                 </span>
-                <button type="submit" className="btn-gold btn-gold-sm">
+                <button type="submit" className="btn-coral btn-coral-sm">
                   {savedNotice ? (
                     <>
                       <Check className="h-4 w-4" /> Saved

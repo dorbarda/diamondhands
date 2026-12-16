@@ -58,7 +58,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const isDark = document.documentElement.getAttribute("data-theme") === "dark";
       setTheme(isDark ? "dark" : "light");
       try {
-        const savedSound = localStorage.getItem("twotickers_sound");
+        const savedSound = localStorage.getItem("diamondhands_sound");
         if (savedSound === "false") setSoundEnabled(false);
       } catch {
         // ignore
@@ -83,7 +83,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         document.documentElement.removeAttribute("data-theme");
       }
       try {
-        localStorage.setItem("twotickers_theme", next);
+        localStorage.setItem("diamondhands_theme", next);
       } catch {
         // ignore
       }
@@ -95,7 +95,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSoundEnabled((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem("twotickers_sound", String(next));
+        localStorage.setItem("diamondhands_sound", String(next));
       } catch {
         // ignore
       }

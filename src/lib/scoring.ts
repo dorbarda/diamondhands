@@ -110,7 +110,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   { code: "streak_10", title: "Market Legend", description: "Reach a 10-win streak", icon: "👑" },
   { code: "photo_finish", title: "Photo Finish", description: "Win by less than 5 bps (0.05%)", icon: "📸" },
   { code: "big_move", title: "Moonshot", description: "Win with a +0.50% or bigger move", icon: "🚀" },
-  { code: "globe_3", title: "Passport Stamped", description: "Beat players from 3 different countries", icon: "🛂" },
+  { code: "globe_3", title: "Flag Collector", description: "Beat players from 3 different countries", icon: "💎" },
   { code: "globe_10", title: "Globe Trotter", description: "Beat players from 10 different countries", icon: "🌍" },
   { code: "crypto_degen", title: "24/7 Degen", description: "Win a live 24/7 crypto duel", icon: "₿" },
   { code: "tape_master", title: "Tape Reader", description: "Win a Market Replay Tape duel", icon: "📼" },

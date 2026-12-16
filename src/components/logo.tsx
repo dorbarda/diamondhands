@@ -14,32 +14,28 @@ export function Logo({ size = 32 }: { size?: number }) {
         y="1.5"
         width="33"
         height="33"
-        rx="9.5"
-        fill="#F6C445"
-        stroke="#3B2B21"
-        strokeWidth="2.2"
-      />
-      {/* Left upward ticker spark */}
-      <path
-        d="M8 23L13.5 16.5L17 19.5L22.5 11.5"
-        stroke="#1E7A4C"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M19.5 11.5H22.8V14.8"
-        stroke="#1E7A4C"
+        rx="9"
+        fill="#FF5A2F"
+        stroke="#151513"
         strokeWidth="2.4"
-        strokeLinecap="round"
+      />
+      {/* Faceted Diamond mark */}
+      <path
+        d="M11.5 11.5H24.5L28 16.5L18 26.5L8 16.5L11.5 11.5Z"
+        fill="#FFFFFF"
+        stroke="#151513"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
-      {/* Right opposing ticker spark */}
       <path
-        d="M13.5 25L19 20.5L22.5 23.5L28 17.5"
-        stroke="#3B2B21"
-        strokeWidth="2.3"
-        strokeLinecap="round"
+        d="M8.5 16.5H27.5"
+        stroke="#151513"
+        strokeWidth="1.7"
+      />
+      <path
+        d="M14.5 11.5L13 16.5L18 26L23 16.5L21.5 11.5"
+        stroke="#151513"
+        strokeWidth="1.6"
         strokeLinejoin="round"
       />
     </svg>

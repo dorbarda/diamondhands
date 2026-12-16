@@ -183,7 +183,7 @@ export function TickerPicker({
         id="lock-pick-btn"
         disabled={disabled || !selectedSymbol || submitting}
         onClick={onConfirm}
-        className="btn-gold w-full"
+        className="btn-coral w-full"
       >
         {submitting ? "Locking in..." : confirmLabel}
       </button>

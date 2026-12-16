@@ -41,12 +41,12 @@ export function DualRaceChart({
     ctx.scale(dpr, dpr);
 
     const isDark = theme === "dark";
-    const bgLine = isDark ? "rgba(243,234,219,0.12)" : "rgba(59,43,33,0.12)";
-    const zeroLine = isDark ? "rgba(243,234,219,0.28)" : "rgba(59,43,33,0.28)";
-    const textMuted = isDark ? "#a69684" : "#7a6958";
-    const myColor = isDark ? "#45c486" : "#1e7a4c";
-    const oppColor = isDark ? "#ef6b5e" : "#b83227";
-    const myFill = isDark ? "rgba(69,196,134,0.14)" : "rgba(30,122,76,0.11)";
+    const bgLine = isDark ? "rgba(245,244,239,0.10)" : "rgba(21,21,19,0.10)";
+    const zeroLine = isDark ? "rgba(245,244,239,0.28)" : "rgba(21,21,19,0.28)";
+    const textMuted = isDark ? "#9c988e" : "#68655e";
+    const myColor = isDark ? "#34d399" : "#0f8a52";
+    const oppColor = isDark ? "#f87171" : "#d6362c";
+    const myFill = isDark ? "rgba(52,211,153,0.14)" : "rgba(15,138,82,0.10)";
 
     ctx.clearRect(0, 0, width, height);
 
@@ -147,7 +147,7 @@ export function DualRaceChart({
     const drawDot = (x: number, y: number, color: string) => {
       ctx.beginPath();
       ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = isDark ? "#211b16" : "#fffdf7";
+      ctx.fillStyle = isDark ? "#1b1a18" : "#ffffff";
       ctx.fill();
       ctx.lineWidth = 2.8;
       ctx.strokeStyle = color;

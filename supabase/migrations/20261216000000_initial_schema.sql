@@ -1,4 +1,4 @@
--- TwoTickers Initial Schema
+-- DiamondHands Initial Schema
 -- Viral global 1v1 stock & crypto picking duel game
 
 create extension if not exists pgcrypto;

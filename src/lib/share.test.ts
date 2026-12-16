@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { formatShareText } from "@/lib/share";
 
 describe("share", () => {
-  it("formats a Wordle-style victory recap with streak and invite URL", () => {
+  it("formats a shareable DiamondHands victory recap with streak and invite URL", () => {
     const text = formatShareText({
       timeframe: "30s",
       myCountry: "IL",
@@ -16,14 +16,14 @@ describe("share", () => {
       outcome: "me",
       pointsDelta: 1,
       streak: 4,
-      inviteUrl: "https://twotickers.app",
+      inviteUrl: "https://diamondhands.gg",
     });
 
-    expect(text).toContain("TwoTickers ⚡ 30s Duel");
+    expect(text).toContain("DiamondHands 💎 30s Duel");
     expect(text).toContain("$NVDA ▲ +0.42%");
     expect(text).toContain("$TSLA ▼ -0.15%");
-    expect(text).toContain("🏆 Won +1 pt · Streak 🔥 4");
-    expect(text).toContain("Play me: https://twotickers.app");
+    expect(text).toContain("💎 Won +1 pt · Streak 🔥 4");
+    expect(text).toContain("Challenge me: https://diamondhands.gg");
   });
 
   it("formats draw recaps cleanly without streak suffix", () => {

@@ -26,23 +26,23 @@ export function formatShareText(input: ShareCardInput): string {
 
   const headline =
     input.outcome === "me"
-      ? `🏆 Won +${input.pointsDelta} pt${input.pointsDelta > 1 ? "s" : ""}`
+      ? `💎 Won +${input.pointsDelta} pt${input.pointsDelta > 1 ? "s" : ""}`
       : input.outcome === "opponent"
         ? `💀 Lost -${input.pointsDelta} pt${input.pointsDelta > 1 ? "s" : ""}`
         : `🤝 Draw 0 pts`;
 
   const streakPart = input.streak >= 2 ? ` · Streak 🔥 ${input.streak}` : "";
-  const linkPart = input.inviteUrl ? `\nPlay me: ${input.inviteUrl}` : "";
+  const linkPart = input.inviteUrl ? `\nChallenge me: ${input.inviteUrl}` : "";
 
   return [
-    `TwoTickers ⚡ ${input.timeframe} Duel`,
+    `DiamondHands 💎 ${input.timeframe} Duel`,
     `${myFlag} $${input.mySymbol} ${myArrow} ${formatReturnPct(input.myReturnPct)}  vs  ${oppFlag} $${input.oppSymbol} ${oppArrow} ${formatReturnPct(input.oppReturnPct)}`,
     `${headline}${streakPart}${linkPart}`,
   ].join("\n");
 }
 
 /**
- * Renders a crisp warm-parchment PNG match card directly in the browser for sharing on X/WhatsApp.
+ * Renders a crisp Trading Floor Coral PNG match card directly in the browser for sharing on X/WhatsApp.
  */
 export function renderMatchCardDataUrl(input: ShareCardInput): string | null {
   if (typeof document === "undefined") return null;
@@ -52,33 +52,33 @@ export function renderMatchCardDataUrl(input: ShareCardInput): string | null {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  // Warm parchment background + top amber aurora
-  ctx.fillStyle = "#fdf6e6";
+  // Clean Trading Floor stone background + subtle coral top-right aura
+  ctx.fillStyle = "#f7f6f2";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const glow = ctx.createRadialGradient(540, 0, 40, 540, 0, 520);
-  glow.addColorStop(0, "rgba(246, 196, 69, 0.42)");
-  glow.addColorStop(1, "rgba(246, 196, 69, 0)");
+  const glow = ctx.createRadialGradient(860, -20, 40, 860, -20, 520);
+  glow.addColorStop(0, "rgba(255, 90, 47, 0.22)");
+  glow.addColorStop(1, "rgba(255, 90, 47, 0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Outer tactile border card
-  ctx.fillStyle = "#fffdf7";
-  ctx.strokeStyle = "#3b2b21";
+  // Outer obsidian-framed floor ticket card
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#151513";
   ctx.lineWidth = 4;
-  roundRect(ctx, 48, 48, 984, 504, 28);
+  roundRect(ctx, 48, 48, 984, 504, 24);
   ctx.fill();
   ctx.stroke();
 
   // Brand header
-  ctx.fillStyle = "#3b2b21";
-  ctx.font = "700 30px -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText("TwoTickers", 92, 114);
+  ctx.fillStyle = "#151513";
+  ctx.font = "700 30px 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillText("💎 DiamondHands", 92, 114);
 
-  ctx.fillStyle = "#7a6958";
-  ctx.font = "600 22px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillStyle = "#68655e";
+  ctx.font = "700 21px 'JetBrains Mono', ui-monospace, monospace";
   ctx.textAlign = "right";
-  ctx.fillText(`${input.timeframe.toUpperCase()} STOCK DUEL`, 988, 114);
+  ctx.fillText(`${input.timeframe.toUpperCase()} MARKET DUEL`, 988, 114);
   ctx.textAlign = "left";
 
   // Outcome headline
@@ -91,11 +91,11 @@ export function renderMatchCardDataUrl(input: ShareCardInput): string | null {
 
   ctx.fillStyle =
     input.outcome === "me"
-      ? "#1e7a4c"
+      ? "#0f8a52"
       : input.outcome === "opponent"
-        ? "#b83227"
-        : "#3b2b21";
-  ctx.font = "800 54px -apple-system, BlinkMacSystemFont, sans-serif";
+        ? "#d6362c"
+        : "#151513";
+  ctx.font = "800 54px 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.fillText(statusText, 92, 196);
 
   // Two matchup cards
@@ -108,49 +108,49 @@ export function renderMatchCardDataUrl(input: ShareCardInput): string | null {
     ret: number,
     isWinner: boolean
   ) => {
-    ctx.fillStyle = isWinner ? "#fff7dc" : "#fdf6e6";
-    ctx.strokeStyle = isWinner ? "#3b2b21" : "#e0d2b6";
+    ctx.fillStyle = isWinner ? "#fff3ef" : "#f7f6f2";
+    ctx.strokeStyle = isWinner ? "#151513" : "#dedbd2";
     ctx.lineWidth = isWinner ? 3 : 2;
-    roundRect(ctx, x, 244, 424, 210, 20);
+    roundRect(ctx, x, 244, 424, 210, 18);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#7a6958";
-    ctx.font = "700 20px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = "#68655e";
+    ctx.font = "700 20px 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.fillText(`${countryCodeToFlag(country)}  ${label}`, x + 28, 290);
 
-    ctx.fillStyle = "#3b2b21";
-    ctx.font = "800 46px ui-monospace, Menlo, monospace";
+    ctx.fillStyle = "#151513";
+    ctx.font = "800 46px 'JetBrains Mono', ui-monospace, monospace";
     ctx.fillText(`$${symbol} ${dir === "up" ? "▲" : "▼"}`, x + 28, 358);
 
-    ctx.fillStyle = ret >= 0 ? "#1e7a4c" : "#b83227";
-    ctx.font = "800 40px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillStyle = ret >= 0 ? "#0f8a52" : "#d6362c";
+    ctx.font = "800 40px 'JetBrains Mono', ui-monospace, monospace";
     ctx.fillText(formatReturnPct(ret), x + 28, 420);
   };
 
   drawSide(92, "YOU", input.myCountry, input.mySymbol, input.myDirection, input.myReturnPct, input.outcome === "me");
-  drawSide(564, "STRANGER", input.oppCountry, input.oppSymbol, input.oppDirection, input.oppReturnPct, input.outcome === "opponent");
+  drawSide(564, "RIVAL", input.oppCountry, input.oppSymbol, input.oppDirection, input.oppReturnPct, input.outcome === "opponent");
 
-  // VS badge
-  ctx.fillStyle = "#f6c445";
-  ctx.strokeStyle = "#3b2b21";
+  // Coral VS badge
+  ctx.fillStyle = "#ff5a2f";
+  ctx.strokeStyle = "#151513";
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(540, 349, 30, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = "#3b2b21";
-  ctx.font = "800 22px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 22px 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = "center";
   ctx.fillText("VS", 540, 357);
 
   // Footer
-  ctx.fillStyle = "#7a6958";
-  ctx.font = "600 22px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillStyle = "#68655e";
+  ctx.font = "600 22px 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = "left";
   const streakLabel = input.streak >= 2 ? `🔥 ${input.streak}-win streak  ·  ` : "";
-  ctx.fillText(`${streakLabel}Pick a stock. Beat a stranger.`, 92, 514);
+  ctx.fillText(`${streakLabel}Pick a stock. Hold your nerve.`, 92, 514);
 
   return canvas.toDataURL("image/png");
 }

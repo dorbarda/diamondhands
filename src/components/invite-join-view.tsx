@@ -57,9 +57,9 @@ export function InviteJoinView({ code }: { code: string }) {
               <button
                 type="button"
                 onClick={() => router.push("/")}
-                className="btn-gold mt-6"
+                className="btn-coral mt-6"
               >
-                Back to TwoTickers
+                Back to DiamondHands
               </button>
             </>
           ) : !duel ? (
@@ -85,7 +85,7 @@ export function InviteJoinView({ code }: { code: string }) {
                 id="accept-challenge-btn"
                 disabled={joining}
                 onClick={acceptChallenge}
-                className="btn-gold mt-6 w-full"
+                className="btn-coral mt-6 w-full"
               >
                 {joining ? "Entering arena..." : "Accept Challenge"}
               </button>

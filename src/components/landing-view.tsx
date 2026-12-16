@@ -124,7 +124,7 @@ export function LandingView() {
     }
 
     setSearching(true);
-    setSearchMessage("Matching with a stranger worldwide...");
+    setSearchMessage("Matching with a rival worldwide...");
 
     try {
       const res = await fetch("/api/matchmaking/join", {
@@ -294,132 +294,141 @@ export function LandingView() {
     <div className="relative z-10 flex min-h-dvh flex-col">
       <Navbar />
 
-      {/* Subtle top status strip (echoes TwoStrangers' centered topbar rhythm) */}
-      <div className="animate-rise mx-auto mt-1 flex flex-wrap items-center justify-center gap-2 px-4 text-center text-[0.78rem] text-[var(--muted)]">
-        <span>
-          {marketStatus?.isOpen
-            ? `NYSE / NASDAQ open (${marketStatus.etTime})`
-            : `US markets closed — 24/7 Replay Tape & Crypto active`}
-        </span>
-        <span className="hidden sm:inline">·</span>
-        <span className="font-semibold text-[var(--ink)]">{modeHint}</span>
-      </div>
+      {/* Main single-column centered Trading Floor hero */}
+      <main className="mx-auto flex w-full max-w-[660px] flex-1 flex-col items-center px-5 pb-14 pt-8 text-center sm:pt-12">
+        {/* Crisp Trading Floor Market Status Ticket */}
+        <div className="animate-rise inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-[0.74rem] font-medium text-[var(--muted)] shadow-xs">
+          <span
+            className="inline-block h-2 w-2 rounded-full"
+            style={{ background: marketStatus?.isOpen ? "var(--up)" : "var(--accent)" }}
+          />
+          <span>
+            {marketStatus?.isOpen
+              ? `NYSE / NASDAQ Open (${marketStatus.etTime})`
+              : "US Markets Closed"}
+          </span>
+          <span className="text-[var(--line)]">|</span>
+          <span className="font-mono-ticker font-bold text-[var(--ink)]">{modeHint}</span>
+        </div>
 
-      {/* Main single-column centered hero */}
-      <main className="mx-auto flex w-full max-w-[620px] flex-1 flex-col items-center px-5 pb-14 pt-9 text-center sm:pt-12">
-        <h1 className="hero-title animate-rise delay-1 m-0">
-          Pick a stock. Beat a stranger.
+        <h1 className="hero-title animate-rise delay-1 m-0 mt-5">
+          Pick a stock.{" "}
+          <span className="hero-accent-word">Hold your nerve.</span>
         </h1>
 
-        <p className="animate-rise delay-2 mt-4 max-w-[44ch] text-[0.98rem] leading-[1.7] text-[var(--muted)]">
-          One tap matches you with a random player worldwide. Each chooses a ticker and calls{" "}
-          <strong className="font-semibold text-[var(--ink)]">UP</strong> or{" "}
-          <strong className="font-semibold text-[var(--ink)]">DOWN</strong>. Best move takes the point. No sign-up.
+        <p className="animate-rise delay-2 mt-4 max-w-[46ch] text-[0.98rem] leading-[1.65] text-[var(--muted)]">
+          One tap pairs you with a rival anywhere in the world. Blind-pick a stock or crypto, call{" "}
+          <strong className="font-bold text-[var(--up)]">UP ▲</strong> or{" "}
+          <strong className="font-bold text-[var(--down)]">DOWN ▼</strong>, and race live on the tape. Zero sign-up.
         </p>
 
-        {/* Primary CTA Slot */}
-        <div className="animate-rise delay-3 mt-7 flex min-h-[60px] w-full flex-col items-center justify-center sm:w-auto">
-          {!searching ? (
-            <button
-              type="button"
-              id="start-duel-btn"
-              onClick={startDuel}
-              className="btn-gold w-full sm:w-auto sm:min-w-[238px]"
+        {/* Primary Coral CTA + Segmented Control Console */}
+        <div className="paper-card animate-rise delay-3 mt-7 flex w-full max-w-[500px] flex-col items-center gap-4 p-4 sm:p-5">
+          {/* Segmented Timeframe Selector */}
+          <div className="flex w-full flex-col items-center gap-2.5">
+            <div
+              className="segment-bar w-full justify-between"
+              role="group"
+              aria-label="Duel timeframe"
             >
-              <Zap className="h-5 w-5" strokeWidth={2.4} />
-              <span>
-                {timeframe === "1h" || timeframe === "1d"
-                  ? `Pick & Start ${timeframe} Duel`
-                  : "Find a Duel"}
-              </span>
-            </button>
-          ) : (
-            <div className="paper-card flex w-full max-w-[340px] items-center justify-between gap-3 px-4 py-3">
-              <div className="flex items-center gap-2.5 text-sm font-bold">
-                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-edge)]" />
-                <span>{searchMessage}</span>
-              </div>
+              {TIMEFRAMES.map((tf) => {
+                const active = timeframe === tf.id;
+                return (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    id={`tf-${tf.id}-btn`}
+                    disabled={searching}
+                    onClick={() => setTimeframe(tf.id)}
+                    className={`segment-item flex-1 ${
+                      active ? "segment-item-active" : ""
+                    }`}
+                  >
+                    <span className="tabular font-mono-ticker font-bold">{tf.label}</span>
+                    <span className="tabular hidden text-[0.7rem] opacity-70 sm:inline">
+                      {tf.pts}pt
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Market Mode Pills */}
+            <div
+              className="flex flex-wrap items-center justify-center gap-1.5"
+              role="group"
+              aria-label="Market mode"
+            >
+              {MARKETS.map((m) => {
+                const active = marketMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    id={`market-${m.id}-btn`}
+                    disabled={searching}
+                    onClick={() => setMarketMode(m.id)}
+                    className={`pill-control !h-8 !px-3 !text-[0.78rem] ${
+                      active ? "pill-control-active" : ""
+                    }`}
+                  >
+                    {m.id === "auto" && <Globe className="h-3.5 w-3.5" />}
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Primary Action Slot */}
+          <div className="flex min-h-[58px] w-full items-center justify-center">
+            {!searching ? (
               <button
                 type="button"
-                id="cancel-search-btn"
-                onClick={cancelSearch}
-                className="pill-control !h-8 !px-3 !text-xs"
+                id="start-duel-btn"
+                onClick={startDuel}
+                className="btn-coral w-full"
               >
-                Cancel
+                <Zap className="h-5 w-5" strokeWidth={2.4} />
+                <span>
+                  {timeframe === "1h" || timeframe === "1d"
+                    ? `Pick & Start ${timeframe} Contest`
+                    : "Enter a Duel"}
+                </span>
               </button>
-            </div>
-          )}
-        </div>
-
-        {/* Preference Chips Row (Timeframe + Market Mode) */}
-        <div className="animate-rise delay-3 mt-4 flex flex-col items-center gap-2.5">
-          <div
-            className="flex flex-wrap items-center justify-center gap-1.5"
-            role="group"
-            aria-label="Duel timeframe"
-          >
-            {TIMEFRAMES.map((tf) => {
-              const active = timeframe === tf.id;
-              return (
+            ) : (
+              <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-4 py-3">
+                <div className="flex items-center gap-2.5 text-sm font-bold">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  <span>{searchMessage}</span>
+                </div>
                 <button
-                  key={tf.id}
                   type="button"
-                  id={`tf-${tf.id}-btn`}
-                  disabled={searching}
-                  onClick={() => setTimeframe(tf.id)}
-                  className={`pill-control !h-9 !px-3.5 !text-[0.84rem] ${
-                    active ? "pill-control-active" : ""
-                  }`}
+                  id="cancel-search-btn"
+                  onClick={cancelSearch}
+                  className="pill-control !h-8 !px-3 !text-xs"
                 >
-                  <span className="tabular font-bold">{tf.label}</span>
-                  <span className="tabular text-[0.72rem] text-[var(--muted)]">
-                    {tf.pts}pt
-                  </span>
+                  Cancel
                 </button>
-              );
-            })}
-          </div>
-
-          <div
-            className="flex flex-wrap items-center justify-center gap-1.5"
-            role="group"
-            aria-label="Market mode"
-          >
-            {MARKETS.map((m) => {
-              const active = marketMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  id={`market-${m.id}-btn`}
-                  disabled={searching}
-                  onClick={() => setMarketMode(m.id)}
-                  className={`pill-control !h-8 !px-3 !text-[0.78rem] ${
-                    active ? "pill-control-active" : ""
-                  }`}
-                >
-                  {m.id === "auto" && <Globe className="h-3.5 w-3.5" />}
-                  <span>{m.label}</span>
-                </button>
-              );
-            })}
+              </div>
+            )}
           </div>
         </div>
 
-        <p className="animate-rise delay-3 mt-3.5 max-w-[44ch] text-[0.8rem] text-[var(--muted)]">
+        <p className="animate-rise delay-3 mt-3 max-w-[44ch] text-[0.78rem] text-[var(--muted)]">
           For fun &amp; bragging rights only — zero real money, not financial advice.
         </p>
 
-        {/* 2-Column Live Duels Feed (echoes TwoStrangers' 2-col card grid) */}
+        {/* 2-Column Live Tape Feed */}
         <section
           aria-label="Recent global duels"
-          className="animate-rise delay-4 mt-10 w-full text-left"
+          className="animate-rise delay-4 mt-9 w-full text-left"
         >
           <div className="mb-2.5 flex items-center justify-between px-1">
-            <span className="text-[0.68rem] font-bold uppercase tracking-[0.09em] text-[var(--muted)]">
-              Recent Global Duels
+            <span className="font-mono-ticker text-[0.68rem] font-bold uppercase tracking-[0.09em] text-[var(--muted)]">
+              Live Floor Tape
             </span>
-            <span className="text-[0.72rem] text-[var(--muted)]">
+            <span className="font-mono-ticker text-[0.72rem] text-[var(--muted)]">
               {TIMEFRAME_CONFIG[timeframe].label} · ±{TIMEFRAME_CONFIG[timeframe].points} pt
             </span>
           </div>
@@ -430,7 +439,7 @@ export function LandingView() {
                 key={item.id}
                 className="paper-card flex flex-col justify-between gap-1.5 px-3.5 py-2.5"
               >
-                <div className="flex items-center justify-between text-[0.65rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
+                <div className="font-mono-ticker flex items-center justify-between text-[0.64rem] font-bold uppercase tracking-[0.08em] text-[var(--muted)]">
                   <span>
                     {item.timeframe} ·{" "}
                     {item.priceSource === "live_crypto"
@@ -442,7 +451,7 @@ export function LandingView() {
                   <span>{item.isDraw ? "DRAW" : "SETTLED"}</span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[0.84rem]">
+                <div className="flex items-center justify-between gap-2 text-[0.86rem]">
                   <span className="truncate font-bold">
                     {countryCodeToFlag(item.winnerCountry)}{" "}
                     <span className="font-mono-ticker">
@@ -450,7 +459,7 @@ export function LandingView() {
                     </span>
                   </span>
                   <span
-                    className="tabular shrink-0 font-bold"
+                    className="tabular font-mono-ticker shrink-0 font-bold"
                     style={{
                       color: item.winnerReturnPct >= 0 ? "var(--up)" : "var(--down)",
                     }}
@@ -466,7 +475,7 @@ export function LandingView() {
                       ${item.loserSymbol} {item.loserDirection === "up" ? "▲" : "▼"}
                     </span>
                   </span>
-                  <span className="tabular shrink-0">
+                  <span className="tabular font-mono-ticker shrink-0">
                     {formatReturnPct(item.loserReturnPct)}
                   </span>
                 </div>
@@ -475,13 +484,13 @@ export function LandingView() {
           </div>
         </section>
 
-        {/* Dashed Private 1v1 Friend Challenge Box (echoes TwoStrangers' dashed note box) */}
+        {/* Private 1v1 Friend Challenge Box */}
         <section className="animate-rise delay-5 paper-card-dashed mt-4 w-full px-4 py-3.5 text-left">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <div className="flex items-center gap-1.5 text-[0.66rem] font-bold uppercase tracking-[0.09em] text-[var(--muted)]">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Private 1v1 Challenge</span>
+              <div className="font-mono-ticker flex items-center gap-1.5 text-[0.66rem] font-bold uppercase tracking-[0.09em] text-[var(--muted)]">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Private 1v1 Ticket</span>
               </div>
               <p className="mt-0.5 text-[0.86rem] font-semibold text-[var(--ink)]">
                 Challenge a friend directly with a 1-tap duel link.
@@ -494,7 +503,7 @@ export function LandingView() {
                 id="create-invite-btn"
                 disabled={creatingInvite}
                 onClick={handleCreateInvite}
-                className="pill-control shrink-0 !rounded-xl"
+                className="pill-control shrink-0"
               >
                 <Link2 className="h-4 w-4" />
                 <span>{creatingInvite ? "Creating..." : "Create Invite Link"}</span>
@@ -517,7 +526,7 @@ export function LandingView() {
                   <button
                     type="button"
                     onClick={() => router.push(`/duel/${inviteDuelId}`)}
-                    className="btn-gold btn-gold-sm !min-h-[36px] !px-3.5 !text-xs"
+                    className="btn-coral btn-coral-sm !min-h-[36px] !px-3.5 !text-xs"
                   >
                     Enter Lobby
                   </button>
@@ -529,8 +538,8 @@ export function LandingView() {
       </main>
 
       {/* Minimal Footer */}
-      <footer className="border-t border-[rgba(var(--ink-rgb),0.1)] px-5 py-4 text-center text-[0.74rem] text-[var(--muted)]">
-        TwoTickers · pick a ticker, call the direction, collect every flag.
+      <footer className="border-t border-[rgba(var(--ink-rgb),0.08)] px-5 py-4 text-center text-[0.74rem] text-[var(--muted)]">
+        DiamondHands · call the tape, hold your nerve, collect every flag.
       </footer>
 
       {/* 1h / 1d Async Duel Picker Modal */}

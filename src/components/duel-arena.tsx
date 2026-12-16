@@ -418,7 +418,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
     if (!dataUrl) return;
     const a = document.createElement("a");
     a.href = dataUrl;
-    a.download = `twotickers-${sharePayload.mySymbol}-vs-${sharePayload.oppSymbol}.png`;
+    a.download = `diamondhands-${sharePayload.mySymbol}-vs-${sharePayload.oppSymbol}.png`;
     a.click();
   };
 
@@ -440,7 +440,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="btn-gold mt-5"
+              className="btn-coral mt-5"
             >
               Back to Lobby
             </button>
@@ -494,7 +494,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
       <Navbar />
 
       <main className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-3 px-4 pb-8 pt-1">
-        {/* Slim Match Status Bar (echoes TwoStrangers chat status header) */}
+        {/* Match Status Bar */}
         <div className="paper-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
           {/* Left: You */}
           <div className="flex items-center gap-2 text-sm">
@@ -569,7 +569,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                 <code className="font-mono-ticker rounded-xl bg-[rgba(var(--ink-rgb),0.07)] px-4 py-2.5 text-sm font-bold">
                   {typeof window !== "undefined" ? `${window.location.origin}/d/${duel.inviteCode}` : `/d/${duel.inviteCode}`}
                 </code>
-                <button type="button" onClick={copyPrivateLink} className="btn-gold btn-gold-sm">
+                <button type="button" onClick={copyPrivateLink} className="btn-coral btn-coral-sm">
                   {copiedInvite ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                   <span>{copiedInvite ? "Copied!" : "Copy Link"}</span>
                 </button>
@@ -606,15 +606,15 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   }}
                 >
                   {duel.opponentPick.locked
-                    ? "✓ Stranger locked in"
-                    : "Stranger is picking..."}
+                    ? "✓ Rival locked in"
+                    : "Rival is picking..."}
                 </span>
               </div>
             )}
 
             {duel.status === "picking" && duel.myPick.locked ? (
               <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-                <div className="rounded-2xl border-2 border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.22)] px-6 py-4">
+                <div className="rounded-2xl border-2 border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.14)] px-6 py-4">
                   <div className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
                     Your Pick Locked
                   </div>
@@ -624,7 +624,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                 </div>
                 <div className="flex items-center gap-2 text-sm font-semibold text-[var(--muted)]">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Waiting for stranger to lock in...</span>
+                  <span>Waiting for rival to lock in...</span>
                 </div>
               </div>
             ) : (
@@ -676,7 +676,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
 
               <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
                 <div className="text-xs font-bold text-[var(--muted)]">
-                  {countryCodeToFlag(duel.opponent?.countryCode)} STRANGER
+                  {countryCodeToFlag(duel.opponent?.countryCode)} RIVAL
                 </div>
                 <div className="font-mono-ticker mt-1 text-2xl font-black">
                   ${duel.opponentPick.symbol}
@@ -811,12 +811,12 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   </div>
                 </div>
 
-                {/* New Passport Stamp / Achievements Callout */}
+                {/* New Vault Flag / Achievements Callout */}
                 {(duel.newCountryStamp || duel.newAchievements.length > 0) && (
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--line)] pt-3">
                     {duel.newCountryStamp && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.26)] px-3 py-1 text-xs font-bold">
-                        🛂 New Passport Stamp:{" "}
+                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.14)] px-3 py-1 text-xs font-bold">
+                        💎 New Vault Flag:{" "}
                         {countryCodeToFlag(duel.newCountryStamp)}{" "}
                         {getCountryInfo(duel.newCountryStamp).name}
                       </span>
@@ -827,7 +827,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                       return (
                         <span
                           key={code}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg)] px-3 py-1 text-xs font-bold"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-1 text-xs font-bold"
                         >
                           {def.icon} {def.title}
                         </span>
@@ -836,22 +836,22 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   </div>
                 )}
 
-                {/* Rematch / Next Stranger CTAs */}
+                {/* Rematch / Next Rival CTAs */}
                 <div className="mt-4 flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    id="next-stranger-btn"
+                    id="next-rival-btn"
                     disabled={findingNext}
                     onClick={handleNextStranger}
-                    className="btn-gold flex-1"
+                    className="btn-coral flex-1"
                   >
                     <SkipForward className="h-4 w-4" />
                     <span>
                       {findingNext
-                        ? "Finding next stranger..."
+                        ? "Finding next rival..."
                         : duel.timeframe === "1h" || duel.timeframe === "1d"
-                          ? "Back to Lobby"
-                          : "Next Stranger (Esc)"}
+                          ? "Back to Floor"
+                          : "Next Rival (Esc)"}
                     </span>
                   </button>
                   <button
@@ -859,7 +859,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                     id="rematch-btn"
                     disabled={rematching}
                     onClick={handleRematch}
-                    className="pill-control !h-[54px] !rounded-[14px] !px-5 font-bold"
+                    className="pill-control !h-[54px] !rounded-[12px] !px-5 font-bold"
                   >
                     <RotateCcw className="h-4 w-4" />
                     <span>{rematching ? "..." : "Rematch"}</span>
@@ -871,7 +871,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
             {/* Live Lead Spread Pill */}
             <div className="flex justify-center">
               <span
-                className="tabular inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold"
+                className="tabular font-mono-ticker inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1 text-xs font-extrabold"
                 style={{
                   background:
                     bpsSpread > 0
@@ -906,7 +906,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                     ]
               }
               myLabel={`YOU ($${duel.myPick.symbol} ${duel.myPick.direction === "up" ? "▲" : "▼"})`}
-              oppLabel={`STRANGER ($${duel.opponentPick.symbol} ${duel.opponentPick.direction === "up" ? "▲" : "▼"})`}
+              oppLabel={`RIVAL ($${duel.opponentPick.symbol} ${duel.opponentPick.direction === "up" ? "▲" : "▼"})`}
               theme={theme}
             />
 
@@ -927,7 +927,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                 highlight={displayMyRet > displayOppRet}
               />
               <MatchupSideCard
-                title="STRANGER"
+                title="RIVAL"
                 country={duel.opponent?.countryCode ?? "US"}
                 symbol={duel.opponentPick.symbol ?? "—"}
                 direction={duel.opponentPick.direction ?? "up"}

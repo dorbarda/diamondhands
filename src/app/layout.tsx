@@ -1,15 +1,30 @@
 import type { Metadata, Viewport } from "next";
+import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import { AppProvider } from "@/components/app-provider";
 import "./globals.css";
 
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-space-grotesk",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["500", "700", "800"],
+  variable: "--font-jetbrains-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "TwoTickers — Pick a stock. Beat a stranger.",
+  title: "DiamondHands — Pick a stock. Hold your nerve.",
   description:
-    "One tap matches you with a random player worldwide for a 30-second, 1-minute, 1-hour, or 1-day stock & crypto picking duel. No sign-up required.",
+    "One tap matches you with a random rival worldwide for a 30-second, 1-minute, 1-hour, or 1-day stock & crypto duel. Call UP or DOWN, beat the tape, no sign-up.",
   openGraph: {
-    title: "TwoTickers — Pick a stock. Beat a stranger.",
+    title: "DiamondHands — Pick a stock. Hold your nerve.",
     description:
-      "Fast 1v1 stock & crypto picking duels against random strangers worldwide. Call UP or DOWN, beat the tape, collect country flags.",
+      "Fast 1v1 stock & crypto picking duels against players worldwide. Call UP or DOWN, climb the global board, collect country flags.",
     type: "website",
   },
 };
@@ -18,15 +33,15 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#fdf6e6" },
-    { media: "(prefers-color-scheme: dark)", color: "#16120f" },
+    { media: "(prefers-color-scheme: light)", color: "#f7f6f2" },
+    { media: "(prefers-color-scheme: dark)", color: "#111110" },
   ],
 };
 
 const THEME_INIT_SCRIPT = `
 (function(){
   try {
-    var saved = localStorage.getItem('twotickers_theme');
+    var saved = localStorage.getItem('diamondhands_theme');
     var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     var theme = saved || (prefersDark ? 'dark' : 'light');
     if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
@@ -40,17 +55,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${spaceGrotesk.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
-        <link rel="preconnect" href="https://api.fontshare.com" />
-        <link
-          href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap"
-          rel="stylesheet"
-        />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
-        <div className="aurora-bg" aria-hidden="true" />
+        <div className="floor-wash" aria-hidden="true" />
         <AppProvider>{children}</AppProvider>
       </body>
     </html>

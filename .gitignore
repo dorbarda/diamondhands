@@ -41,4 +41,4 @@ yarn-error.log*
 next-env.d.ts
 
 # Local zero-config game store
-.twotickers-data.json
+.diamondhands-data.json

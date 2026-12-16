@@ -56,7 +56,7 @@ export interface DuelEventPayload {
   reaction?: ReactionEvent;
 }
 
-const DATA_FILE = path.join(process.cwd(), ".twotickers-data.json");
+const DATA_FILE = path.join(process.cwd(), ".diamondhands-data.json");
 const REVEAL_MS = 2_000;
 const CLASH_MS = 5_000;
 
@@ -1173,11 +1173,11 @@ class GameStore {
   }
 }
 
-const globalForStore = globalThis as unknown as { __twotickersStore?: GameStore };
+const globalForStore = globalThis as unknown as { __diamondhandsStore?: GameStore };
 
 export function getGameStore(): GameStore {
-  if (!globalForStore.__twotickersStore) {
-    globalForStore.__twotickersStore = new GameStore();
+  if (!globalForStore.__diamondhandsStore) {
+    globalForStore.__diamondhandsStore = new GameStore();
   }
-  return globalForStore.__twotickersStore;
+  return globalForStore.__diamondhandsStore;
 }
