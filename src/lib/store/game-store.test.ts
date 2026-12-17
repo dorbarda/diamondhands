@@ -142,4 +142,71 @@ describe("game-store end-to-end multiplayer flows", () => {
     const updatedView = await store.getDuelView(r2!.id, player.id);
     expect(updatedView?.chatMessages.some((m) => m.id === sent?.id)).toBe(true);
   });
+
+  it("supports Country World Cup, Fade #1, sparkline public results, moderated chat, Daily 7-day grid, and Live Arena Rooms", async () => {
+    const store = getGameStore();
+    const host = store.getOrCreatePlayer(null, "IL");
+    const guest = store.getOrCreatePlayer(null, "DE");
+
+    // 1. Country World Cup standings in leaderboard
+    const board = store.getLeaderboard();
+    expect(board.countryStandings.length).toBeGreaterThanOrEqual(5);
+    expect(board.countryStandings[0].rank).toBe(1);
+
+    // 2. Daily Duel 7-day Wordle grid & settlement timestamp
+    const daily = await store.submitDailyPick(host.id, "AAPL", "up");
+    expect(daily?.weekGrid).toHaveLength(7);
+    expect(daily?.weekGrid[6].status).toBe("pending");
+    expect(daily?.nextSettleAt).toBeTruthy();
+
+    // 3. Fade #1 challenge + moderated chat + public sparkline result
+    const fadeDuel = store.createFadeLeaderDuel(host.id);
+    expect(fadeDuel.isFadeLeader).toBe(true);
+    expect(fadeDuel.p2Symbol).toBeTruthy();
+
+    const blockedLink = store.sendModeratedChatMessage(
+      fadeDuel.id,
+      host.id,
+      "join https://scam.io now"
+    );
+    expect(blockedLink.ok).toBe(false);
+
+    await store.submitPick(fadeDuel.id, host.id, "TSLA", "down");
+    const rec = await store.getDuelRecord(fadeDuel.id);
+    rec!.startedAt = new Date(Date.now() - 35_000).toISOString();
+    rec!.endsAt = new Date(Date.now() - 5_000).toISOString();
+    await store.settleDuel(fadeDuel.id);
+
+    const pub = store.getPublicDuelResult(fadeDuel.id);
+    expect(pub).not.toBeNull();
+    expect(pub!.sparkline.length).toBeGreaterThanOrEqual(4);
+
+    // 4. Multi-player Creator Arena Room
+    const room = store.createRoom(host.id, "FinTwit Showdown", "30s");
+    expect(room).not.toBeNull();
+    store.joinRoom(room!.slug, guest.id);
+
+    const started = await store.startRoomRound(room!.slug, host.id, "30s");
+    expect(started?.status).toBe("picking");
+    expect(started?.round).toBe(1);
+
+    await store.submitRoomPick(room!.slug, host.id, "NVDA", "up");
+    // Blind pick masking for guest before guest locks
+    const guestPickingView = await store.getRoomView(room!.slug, guest.id);
+    const hostEntrySeenByGuest = guestPickingView?.participants.find(
+      (p) => p.playerId === host.id
+    );
+    expect(hostEntrySeenByGuest?.locked).toBe(true);
+    expect(hostEntrySeenByGuest?.symbol).toBeNull();
+
+    // Once all participants lock, room transitions immediately to live!
+    const liveRoom = await store.submitRoomPick(room!.slug, guest.id, "TSLA", "down");
+    expect(liveRoom?.status).toBe("live");
+    expect(liveRoom?.participants.length).toBe(2);
+
+    const chatOk = store.addRoomChat(room!.slug, host.id, "LFG team! 🚀");
+    expect(chatOk.ok).toBe(true);
+    const chatBlocked = store.addRoomChat(room!.slug, guest.id, "free crypto at t.me/abc");
+    expect(chatBlocked.ok).toBe(false);
+  });
 });

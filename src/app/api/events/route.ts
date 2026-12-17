@@ -4,6 +4,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const duelId = searchParams.get("duelId");
   const queueId = searchParams.get("queueId");
+  const roomSlug = searchParams.get("roomSlug")?.toLowerCase() ?? null;
   const store = getGameStore();
   const encoder = new TextEncoder();
 
@@ -24,6 +25,8 @@ export async function GET(request: Request) {
           send(evt);
         } else if (queueId && evt.queueId === queueId) {
           send(evt);
+        } else if (roomSlug && evt.roomSlug === roomSlug) {
+          send(evt);
         }
       };
 
@@ -35,7 +38,7 @@ export async function GET(request: Request) {
         } catch {
           clearInterval(keepAlive);
         }
-      }, 15_000);
+      }, 10_000);
 
       request.signal.addEventListener("abort", () => {
         clearInterval(keepAlive);

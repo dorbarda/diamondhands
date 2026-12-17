@@ -8,6 +8,7 @@ import {
   Copy,
   Link2,
   Loader2,
+  Users,
   X,
   Zap,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import { resolvePriceSource } from "@/lib/market-hours";
 import { computeBpsSpread, formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
 import { playSound } from "@/lib/sound";
 import type {
+  CountryStanding,
   DailyDuelState,
   Direction,
   LeaderboardEntry,
@@ -60,6 +62,9 @@ export function LandingView() {
   const [topPlayers, setTopPlayers] = useState<LeaderboardEntry[]>([]);
   const [hotStreaks, setHotStreaks] = useState<LeaderboardEntry[]>([]);
   const [top10Consensus, setTop10Consensus] = useState<TopPickConsensusItem[]>([]);
+  const [countryStandings, setCountryStandings] = useState<CountryStanding[]>([]);
+  const [fadingLeader, setFadingLeader] = useState(false);
+  const [creatingRoom, setCreatingRoom] = useState(false);
   const [daily, setDaily] = useState<DailyDuelState | null>(null);
   const [liveQuotes, setLiveQuotes] = useState<Record<string, MarketSnapshotQuote>>({});
 
@@ -105,11 +110,13 @@ export function LandingView() {
           topPlayers?: LeaderboardEntry[];
           hotStreaks?: LeaderboardEntry[];
           top10Consensus?: TopPickConsensusItem[];
+          countryStandings?: CountryStanding[];
         }) => {
           if (d.recentDuels) setRecentDuels(d.recentDuels.slice(0, 5));
           if (d.topPlayers) setTopPlayers(d.topPlayers);
           if (d.hotStreaks) setHotStreaks(d.hotStreaks);
           if (d.top10Consensus) setTop10Consensus(d.top10Consensus);
+          if (d.countryStandings) setCountryStandings(d.countryStandings);
         }
       )
       .catch(() => {});
@@ -333,6 +340,43 @@ export function LandingView() {
     await navigator.clipboard.writeText(url).catch(() => {});
     setInviteCopied(true);
     setTimeout(() => setInviteCopied(false), 2000);
+  };
+
+  const handleFadeLeader = async () => {
+    if (fadingLeader) return;
+    setFadingLeader(true);
+    try {
+      const res = await fetch("/api/duels/fade-leader", { method: "POST" });
+      const data = (await res.json()) as { duelId?: string };
+      if (data.duelId) {
+        navigateToDuel(data.duelId);
+        return;
+      }
+    } finally {
+      setFadingLeader(false);
+    }
+  };
+
+  const handleHostArenaRoom = async () => {
+    if (creatingRoom) return;
+    setCreatingRoom(true);
+    try {
+      const res = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timeframe: timeframe === "1m" ? "1m" : "30s",
+        }),
+      });
+      const data = (await res.json()) as { room?: { slug: string } };
+      if (data.room?.slug) {
+        playSound("match", soundEnabled);
+        router.push(`/room/${data.room.slug}`);
+        return;
+      }
+    } finally {
+      setCreatingRoom(false);
+    }
   };
 
   const scrollFeaturedRight = () => {
@@ -590,13 +634,17 @@ export function LandingView() {
           }}
         />
 
-        {/* SECTION 3: Global Score Table & What Top 10 Picked Today */}
+        {/* SECTION 3: Global Score Table, World Cup & What Top 10 Picked Today */}
         <GlobalScoreBoard
           topPlayers={topPlayers}
           hotStreaks={hotStreaks}
           top10Consensus={top10Consensus}
+          countryStandings={countryStandings}
           currentPlayerId={player?.id}
+          currentCountryCode={player?.countryCode}
+          fadingLeader={fadingLeader}
           onQuickTrade={quickDuelFromAsset}
+          onFadeLeader={handleFadeLeader}
         />
 
         {/* SECTION 4: 2-Column Market Pulse & Live Floor Duels (matches reference image 1) */}
@@ -737,7 +785,7 @@ export function LandingView() {
             </div>
           </div>
 
-          {/* Right Card: Live Floor Duels List + Spread Bars + Private 1v1 Ticket */}
+          {/* Right Card: Live Floor Duels List + Spread Bars + Private 1v1 Ticket & Arena Rooms */}
           <div className="tv-card flex flex-col justify-between p-5">
             <div>
               <div className="flex items-center justify-between">
@@ -746,7 +794,7 @@ export function LandingView() {
                   <ChevronRight className="h-4 w-4 text-[var(--muted)]" strokeWidth={2.5} />
                 </h2>
                 <span className="text-xs font-medium text-[var(--muted)]">
-                  {TIMEFRAME_CONFIG[timeframe].label} · ±{TIMEFRAME_CONFIG[timeframe].points} pt
+                  Tap any duel to replay
                 </span>
               </div>
 
@@ -758,7 +806,12 @@ export function LandingView() {
                   );
                   const barFill = Math.min(88, Math.max(24, 30 + spreadBps * 0.55));
                   return (
-                    <div key={item.id} className="py-3.5 first:pt-2">
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => router.push(`/r/${item.id}`)}
+                      className="block w-full py-3.5 text-left transition first:pt-2 hover:opacity-85"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-3">
                           <TickerAvatar symbol={item.winnerSymbol} size={34} />
@@ -795,7 +848,7 @@ export function LandingView() {
                         </div>
                       </div>
 
-                      {/* Thin spread progress bar (inspired by Image 1's corporate bonds spread bar) */}
+                      {/* Thin spread progress bar */}
                       <div className="split-bar mt-2.5 !h-[5px]">
                         <div
                           className="h-full rounded-l-full"
@@ -806,14 +859,14 @@ export function LandingView() {
                           style={{ width: `${100 - barFill}%`, background: "var(--accent)" }}
                         />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Bottom Action: Private 1v1 Friend Ticket */}
-            <div className="mt-4 border-t border-[var(--line)] pt-4">
+            {/* Bottom Actions: Private 1v1 Ticket + Creator Arena Room */}
+            <div className="mt-4 flex flex-col gap-3 border-t border-[var(--line)] pt-4">
               {!inviteCode ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -860,6 +913,28 @@ export function LandingView() {
                   )}
                 </div>
               )}
+
+              {/* Live Creator / Group Arena Room (up to 500 concurrent players) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+                <div>
+                  <div className="text-[0.82rem] font-semibold text-[var(--ink)]">
+                    Live Arena Room
+                  </div>
+                  <div className="text-[0.74rem] text-[var(--muted)]">
+                    Host a live battle for friends, group chats, or streams.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  id="host-arena-room-btn"
+                  disabled={creatingRoom}
+                  onClick={handleHostArenaRoom}
+                  className="pill-control !h-8 !px-3 !text-xs"
+                >
+                  <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>{creatingRoom ? "Opening..." : "Host Room"}</span>
+                </button>
+              </div>
             </div>
           </div>
         </section>

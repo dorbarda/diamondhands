@@ -58,6 +58,15 @@ export async function GET(request: Request) {
     duel.p2Direction ?? "up"
   );
 
+  if (duel.status === "live" && duel.startedAt && duel.endsAt) {
+    const startMs = new Date(duel.startedAt).getTime();
+    const endMs = new Date(duel.endsAt).getTime();
+    const progress = (nowMs - startMs) / Math.max(1000, endMs - startMs);
+    if (progress >= 0) {
+      store.recordLiveSample(duel.id, progress, p1Ret, p2Ret);
+    }
+  }
+
   return NextResponse.json({
     duelId: duel.id,
     status: duel.status,

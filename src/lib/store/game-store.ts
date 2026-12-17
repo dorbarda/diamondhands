@@ -3,19 +3,29 @@ import fs from "fs";
 import path from "path";
 import { EventEmitter } from "events";
 import type {
+  ArenaRoomParticipant,
+  ArenaRoomStatus,
+  ArenaRoomView,
   ChatMessage,
+  CountryRankImpact,
+  CountryStanding,
+  DailyDayCell,
   DailyDuelState,
   Direction,
   DuelPlayerSnapshot,
   DuelRecord,
+  DuelSparkPoint,
   DuelView,
   LeaderboardEntry,
   MarketMode,
   PassportData,
   PassportStamp,
   PlayerProfile,
+  PriceSource,
+  PublicDuelResult,
   ReactionEvent,
   RecentDuelItem,
+  RoomChatMessage,
   SeriesSnapshot,
   Timeframe,
   TopPickConsensusItem,
@@ -23,8 +33,13 @@ import type {
 import { generateGuestHandle, pickBotChoice, pickRandomBotPersona } from "@/lib/bots";
 import { getCountryInfo, TOTAL_PASSPORT_COUNTRIES } from "@/lib/countries";
 import { resolvePriceSource } from "@/lib/market-hours";
+import { moderateChatMessage } from "@/lib/moderation";
 import { getDuelSymbolPrice, getLiveQuote } from "@/lib/prices";
-import { getReplayTapeLabel, pickRandomReplayTape } from "@/lib/replay-tapes";
+import {
+  getReplayTapeLabel,
+  pickRandomReplayTape,
+  REPLAY_TAPES,
+} from "@/lib/replay-tapes";
 import {
   computeBpsSpread,
   computeDirectionalReturnPct,
@@ -34,6 +49,11 @@ import {
   TIMEFRAME_CONFIG,
 } from "@/lib/scoring";
 import { getAsset, getUniverseForSource } from "@/lib/universe";
+import {
+  isPostgresConfigured,
+  loadStateFromPostgres,
+  saveStateToPostgres,
+} from "@/lib/store/pg-sync";
 import {
   syncPlayerToSupabase,
   syncSettledDuelToSupabase,
@@ -50,6 +70,25 @@ interface QueueTicket {
   heartbeatAt: number;
 }
 
+interface ArenaRoomRecord {
+  slug: string;
+  title: string;
+  hostId: string;
+  status: ArenaRoomStatus;
+  round: number;
+  timeframe: "30s" | "1m";
+  priceSource: PriceSource;
+  replayTapeId: string | null;
+  replaySeed: number | null;
+  pickDeadlineAt: string | null;
+  startedAt: string | null;
+  endsAt: string | null;
+  participants: Record<string, ArenaRoomParticipant>;
+  chatMessages: RoomChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface PersistedState {
   players: Record<string, PlayerProfile>;
   duels: Record<string, DuelRecord>;
@@ -59,11 +98,13 @@ interface PersistedState {
 }
 
 export interface DuelEventPayload {
-  type: "duel_updated" | "reaction" | "queue_matched" | "chat";
+  type: "duel_updated" | "reaction" | "queue_matched" | "chat" | "room_updated" | "room_chat";
   duelId?: string;
   queueId?: string;
+  roomSlug?: string;
   reaction?: ReactionEvent;
   chatMessage?: ChatMessage;
+  roomChatMessage?: RoomChatMessage;
 }
 
 const DATA_DIR = process.env.DATA_DIR || process.cwd();
@@ -132,12 +173,37 @@ class GameStore {
   private duelMetaNewAchievements: Map<string, Record<string, string[]>> = new Map();
   private chatByDuel: Map<string, ChatMessage[]> = new Map();
   private botChatReplies: Map<string, number> = new Map();
+  private liveSamplesByDuel: Map<string, DuelSparkPoint[]> = new Map();
+  private reportedCounts: Map<string, number> = new Map();
+  private chatMutedUntil: Map<string, number> = new Map();
+  private rooms: Map<string, ArenaRoomRecord> = new Map();
+  private pgHydrated = false;
   public emitter = new EventEmitter();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    this.emitter.setMaxListeners(500);
+    this.emitter.setMaxListeners(1000);
     this.state = this.loadState();
+    this.hydrateFromPostgres();
+  }
+
+  private hydrateFromPostgres() {
+    if (!isPostgresConfigured()) return;
+    void loadStateFromPostgres<PersistedState>().then((remote) => {
+      if (remote && remote.players && remote.duels) {
+        this.state = {
+          players: { ...remote.players, ...this.state.players },
+          duels: { ...remote.duels, ...this.state.duels },
+          stamps: { ...remote.stamps, ...this.state.stamps },
+          achievements: { ...remote.achievements, ...this.state.achievements },
+          recentDuels:
+            remote.recentDuels && remote.recentDuels.length > 0
+              ? remote.recentDuels
+              : this.state.recentDuels,
+        };
+        this.pgHydrated = true;
+      }
+    });
   }
 
   private loadState(): PersistedState {
@@ -167,7 +233,21 @@ class GameStore {
       } catch {
         // Non-fatal in read-only serverless environments
       }
+      if (isPostgresConfigured()) {
+        void saveStateToPostgres(this.state);
+      }
     }, 350);
+  }
+
+  getHealthMeta() {
+    return {
+      persistence: isPostgresConfigured() ? "postgres+file" : "file",
+      postgresHydrated: this.pgHydrated,
+      replayTapes: REPLAY_TAPES.length,
+      activeRooms: this.rooms.size,
+      totalPlayers: Object.keys(this.state.players).length,
+      onlineCount: this.getOnlineCount(),
+    };
   }
 
   touchPresence(playerId: string) {
@@ -763,6 +843,117 @@ class GameStore {
     this.scheduleSave();
   }
 
+  recordLiveSample(duelId: string, progress: number, p1Ret: number, p2Ret: number) {
+    const t = Math.max(0, Math.min(1, Number(progress.toFixed(3))));
+    const list = this.liveSamplesByDuel.get(duelId) ?? [{ t: 0, p1: 0, p2: 0 }];
+    const last = list[list.length - 1];
+    if (last && t - last.t < 0.04) return;
+    list.push({ t, p1: Number(p1Ret.toFixed(4)), p2: Number(p2Ret.toFixed(4)) });
+    if (list.length > 26) list.splice(1, list.length - 26);
+    this.liveSamplesByDuel.set(duelId, list);
+  }
+
+  private buildSparklineForSettledDuel(duel: DuelRecord): DuelSparkPoint[] {
+    const p1End = duel.p1ReturnPct ?? 0;
+    const p2End = duel.p2ReturnPct ?? 0;
+    const recorded = this.liveSamplesByDuel.get(duel.id);
+    if (recorded && recorded.length >= 4) {
+      const normalized = [...recorded];
+      normalized.push({ t: 1, p1: Number(p1End.toFixed(4)), p2: Number(p2End.toFixed(4)) });
+      return normalized.slice(-22);
+    }
+    return this.synthesizeSparkline(duel.id, p1End, p2End);
+  }
+
+  private synthesizeSparkline(seedKey: string, p1End: number, p2End: number): DuelSparkPoint[] {
+    let hash = 2166136261;
+    for (let i = 0; i < seedKey.length; i++) {
+      hash ^= seedKey.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const pts: DuelSparkPoint[] = [{ t: 0, p1: 0, p2: 0 }];
+    const steps = 16;
+    const scale1 = Math.max(0.08, Math.abs(p1End) * 0.55);
+    const scale2 = Math.max(0.08, Math.abs(p2End) * 0.55);
+    for (let i = 1; i < steps; i++) {
+      const frac = i / steps;
+      const env = Math.sin(frac * Math.PI);
+      const w1 = Math.sin(frac * 9.5 + (hash & 15)) * scale1 * env * 0.45;
+      const w2 = Math.cos(frac * 8.2 + ((hash >> 4) & 15)) * scale2 * env * 0.45;
+      pts.push({
+        t: Number(frac.toFixed(3)),
+        p1: Number((p1End * frac + w1).toFixed(4)),
+        p2: Number((p2End * frac + w2).toFixed(4)),
+      });
+    }
+    pts.push({ t: 1, p1: Number(p1End.toFixed(4)), p2: Number(p2End.toFixed(4)) });
+    return pts;
+  }
+
+  /**
+   * "Fade #1" challenge: spawns a 30s duel where the opponent locks in the #1 ranked player's
+   * exact today pick, letting the challenger bet against them for the Giant Killer badge!
+   */
+  createFadeLeaderDuel(playerId: string): DuelRecord {
+    const board = this.getLeaderboard();
+    const leader = board.topPlayers[0];
+    const targetSymbol = leader?.todayPickSymbol ?? "NVDA";
+    const targetDirection: Direction = leader?.todayPickDirection ?? "up";
+    const asset = getAsset(targetSymbol);
+    const marketMode: MarketMode = asset?.kind === "crypto" ? "crypto" : "auto";
+
+    // Create a Ghost persona mirroring the #1 leader
+    const ghostId = `fade-leader-${crypto.randomUUID().slice(0, 8)}`;
+    const nowIso = new Date().toISOString();
+    const ghostPlayer: PlayerProfile = {
+      id: ghostId,
+      handle: leader?.handle ?? "SeoulScalp",
+      countryCode: leader?.countryCode ?? "KR",
+      points: leader?.points ?? 42,
+      elo: leader?.elo ?? 1248,
+      wins: leader?.wins ?? 61,
+      losses: leader?.losses ?? 19,
+      draws: 0,
+      currentStreak: leader?.currentStreak ?? 6,
+      bestStreak: leader?.bestStreak ?? 9,
+      dailyStreak: 5,
+      favoriteSymbol: targetSymbol,
+      todayPickSymbol: targetSymbol,
+      todayPickDirection: targetDirection,
+      todayPickDate: getUtcDateKey(),
+      todayPickEntryPrice: null,
+      isBot: true,
+      createdAt: nowIso,
+      lastSeenAt: nowIso,
+    };
+    this.state.players[ghostId] = ghostPlayer;
+
+    const duel = this.buildNewDuel({
+      player1Id: playerId,
+      player2Id: ghostId,
+      timeframe: "30s",
+      marketMode,
+      status: "picking",
+      p2IsBot: true,
+      p2IsGhost: true,
+    });
+
+    // Ensure opponent's locked pick is valid for this duel's priceSource
+    const universe = getUniverseForSource(duel.priceSource);
+    const validSym = universe.some((a) => a.symbol === targetSymbol)
+      ? targetSymbol
+      : universe[0]?.symbol ?? "NVDA";
+
+    duel.p2Symbol = validSym;
+    duel.p2Direction = targetDirection;
+    duel.p2LockedAt = nowIso;
+    duel.isFadeLeader = true;
+    duel.fadeTargetHandle = ghostPlayer.handle;
+
+    this.scheduleSave();
+    return duel;
+  }
+
   async settleDuel(duelId: string): Promise<DuelRecord | null> {
     const duel = this.state.duels[duelId];
     if (!duel) return null;
@@ -802,6 +993,8 @@ class GameStore {
     duel.p2ExitPrice = p2Exit;
     duel.p1ReturnPct = computeDirectionalReturnPct(duel.p1EntryPrice ?? p1Exit, p1Exit, duel.p1Direction);
     duel.p2ReturnPct = computeDirectionalReturnPct(duel.p2EntryPrice ?? p2Exit, p2Exit, duel.p2Direction);
+    duel.sparkline = this.buildSparklineForSettledDuel(duel);
+    this.liveSamplesByDuel.delete(duel.id);
 
     const outcome = determineDuelOutcome(duel.p1ReturnPct, duel.p2ReturnPct);
     const p1 = this.state.players[duel.player1Id];
@@ -877,6 +1070,7 @@ class GameStore {
           uniqueCountriesBeaten: Object.keys(this.state.stamps[player.id]).length,
           priceSource: duel.priceSource,
           timeframe: duel.timeframe,
+          isFadeLeader: Boolean(duel.isFadeLeader),
           existingCodes,
         });
         for (const code of earned) {
@@ -1027,12 +1221,76 @@ class GameStore {
     return rematch;
   }
 
+  private settlePastDailyPickIfNeeded(player: PlayerProfile | undefined, todayKey: string) {
+    if (!player) return;
+    if (!player.dailyHistory) player.dailyHistory = {};
+    if (
+      player.todayPickDate &&
+      player.todayPickDate < todayKey &&
+      player.todayPickSymbol &&
+      player.todayPickDirection &&
+      player.dailyHistory[player.todayPickDate] !== "win" &&
+      player.dailyHistory[player.todayPickDate] !== "loss"
+    ) {
+      const asset = getAsset(player.todayPickSymbol);
+      const spy = getAsset("SPY");
+      const spyRet = spy?.dayChangePct ?? 0.44;
+      const pickRet =
+        (player.todayPickDirection === "up" ? 1 : -1) * (asset?.dayChangePct ?? 0);
+      const beatSpy = pickRet >= spyRet;
+      player.dailyHistory[player.todayPickDate] = beatSpy ? "win" : "loss";
+      if (beatSpy) {
+        player.points += 2; // +2 pts daily settlement bonus for beating SPY
+      }
+      this.scheduleSave();
+    }
+  }
+
+  private buildDailyWeekGrid(
+    player: PlayerProfile | undefined,
+    todayKey: string,
+    myPickBeating: boolean | null
+  ): DailyDayCell[] {
+    const history = player?.dailyHistory ?? {};
+    const cells: DailyDayCell[] = [];
+    const todayDate = new Date(`${todayKey}T00:00:00.000Z`);
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(todayDate.getTime() - offset * 86_400_000);
+      const key = getUtcDateKey(d);
+      if (key === todayKey) {
+        if (myPickBeating !== null) {
+          cells.push({ dateKey: key, status: "pending" });
+        } else {
+          cells.push({ dateKey: key, status: "empty" });
+        }
+      } else {
+        const prev = history[key];
+        cells.push({ dateKey: key, status: prev ?? "empty" });
+      }
+    }
+    return cells;
+  }
+
+  private getNextDailySettleAt(): string {
+    const now = new Date();
+    const nextUtcMidnight = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1,
+      0,
+      0,
+      0
+    );
+    return new Date(nextUtcMidnight).toISOString();
+  }
+
   async getDailyDuel(playerId: string): Promise<DailyDuelState> {
     const dateKey = getUtcDateKey();
     const benchmarkSymbol = "SPY";
     const spyAsset = getAsset(benchmarkSymbol);
     const benchmarkReturnPct = spyAsset?.dayChangePct ?? 0.44;
     const player = this.state.players[playerId];
+    this.settlePastDailyPickIfNeeded(player, dateKey);
 
     const participants = Object.values(this.state.players).filter(
       (p) => !p.isBot && p.todayPickDate === dateKey && Boolean(p.todayPickSymbol)
@@ -1083,6 +1341,12 @@ class GameStore {
       benchmarkSymbol,
       benchmarkReturnPct,
       totalParticipants: Math.max(10, participants),
+      nextSettleAt: this.getNextDailySettleAt(),
+      weekGrid: this.buildDailyWeekGrid(
+        player,
+        dateKey,
+        myPick ? myPick.beatingBenchmark : null
+      ),
       myPick,
       dailyStreak: player?.dailyStreak ?? 0,
     };
@@ -1100,6 +1364,8 @@ class GameStore {
     if (!asset) throw new Error(`Unknown ticker ${clean}`);
 
     const dateKey = getUtcDateKey();
+    this.settlePastDailyPickIfNeeded(player, dateKey);
+
     const isNewToday = player.todayPickDate !== dateKey;
     const source = asset.kind === "crypto" ? "live_crypto" : "live_stocks";
     const entryPrice = await getLiveQuote(clean, source).catch(() => asset.refPrice);
@@ -1109,6 +1375,8 @@ class GameStore {
     player.todayPickDate = dateKey;
     player.todayPickEntryPrice = entryPrice;
     player.favoriteSymbol = clean;
+    if (!player.dailyHistory) player.dailyHistory = {};
+    player.dailyHistory[dateKey] = "pending";
 
     if (isNewToday) {
       player.dailyStreak = (player.dailyStreak ?? 0) + 1;
@@ -1136,20 +1404,48 @@ class GameStore {
     return event;
   }
 
-  addChatMessage(duelId: string, playerId: string, rawText: string): ChatMessage | null {
+  reportPlayer(reporterId: string, targetPlayerId: string): { reported: boolean; muted: boolean } {
+    if (!targetPlayerId || reporterId === targetPlayerId) {
+      return { reported: false, muted: false };
+    }
+    const nextCount = (this.reportedCounts.get(targetPlayerId) ?? 0) + 1;
+    this.reportedCounts.set(targetPlayerId, nextCount);
+    let muted = false;
+    if (nextCount >= 3) {
+      // Auto-timeout reported spammers for 15 minutes
+      this.chatMutedUntil.set(targetPlayerId, Date.now() + 15 * 60_000);
+      muted = true;
+    }
+    return { reported: true, muted };
+  }
+
+  sendModeratedChatMessage(
+    duelId: string,
+    playerId: string,
+    rawText: string
+  ): { ok: true; message: ChatMessage } | { ok: false; error: string; status: number } {
     const duel = this.state.duels[duelId];
-    if (!duel) return null;
-    if (duel.player1Id !== playerId && duel.player2Id !== playerId) return null;
+    if (!duel) return { ok: false, error: "Duel not found.", status: 404 };
+    if (duel.player1Id !== playerId && duel.player2Id !== playerId) {
+      return { ok: false, error: "Only duel participants can chat.", status: 403 };
+    }
 
     const sender = this.state.players[playerId];
-    if (!sender) return null;
+    if (!sender) return { ok: false, error: "Player not found.", status: 403 };
 
-    const text = rawText
-      .replace(/[\u0000-\u001F\u007F]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 180);
-    if (!text) return null;
+    const mutedUntil = this.chatMutedUntil.get(playerId) ?? 0;
+    if (mutedUntil > Date.now()) {
+      return {
+        ok: false,
+        error: "Chat is temporarily muted for your account due to reports.",
+        status: 403,
+      };
+    }
+
+    const mod = moderateChatMessage(rawText);
+    if (!mod.allowed) {
+      return { ok: false, error: mod.reason ?? "Message blocked.", status: 400 };
+    }
 
     const msg: ChatMessage = {
       id: crypto.randomUUID(),
@@ -1157,7 +1453,7 @@ class GameStore {
       senderId: sender.id,
       senderHandle: sender.handle,
       senderCountry: sender.countryCode,
-      text,
+      text: mod.sanitized,
       createdAt: new Date().toISOString(),
     };
 
@@ -1178,7 +1474,7 @@ class GameStore {
       const bot = this.state.players[duel.player2Id];
       if (bot && botRepliesSoFar < 2) {
         this.botChatReplies.set(duelId, botRepliesSoFar + 1);
-        const lower = text.toLowerCase();
+        const lower = mod.sanitized.toLowerCase();
         const pool =
           duel.status === "settled"
             ? ["gg! 🤝", "rematch? 🔥", "close one!", "well played 💎"]
@@ -1210,7 +1506,12 @@ class GameStore {
       }
     }
 
-    return msg;
+    return { ok: true, message: msg };
+  }
+
+  addChatMessage(duelId: string, playerId: string, rawText: string): ChatMessage | null {
+    const res = this.sendModeratedChatMessage(duelId, playerId, rawText);
+    return res.ok ? res.message : null;
   }
 
   async getDuelRecord(duelId: string): Promise<DuelRecord | null> {
@@ -1321,6 +1622,10 @@ class GameStore {
 
     const stampMap = this.duelMetaNewStamps.get(duel.id);
     const achMap = this.duelMetaNewAchievements.get(duel.id);
+    const countryImpact =
+      duel.status === "settled" && winnerRole === "me" && me
+        ? this.getCountryRankImpact(me.countryCode)
+        : null;
 
     return {
       id: duel.id,
@@ -1352,6 +1657,10 @@ class GameStore {
               : "bot"
             : "human"
           : null,
+      isFadeLeader: Boolean(duel.isFadeLeader),
+      fadeTargetHandle: duel.fadeTargetHandle ?? null,
+      countryImpact,
+      sparkline: duel.status === "settled" ? duel.sparkline : undefined,
       series,
       chatMessages: [...(this.chatByDuel.get(duel.id) ?? [])],
       pickDeadlineAt: duel.pickDeadlineAt,
@@ -1361,6 +1670,93 @@ class GameStore {
       settledAt: duel.settledAt,
       serverNow: new Date().toISOString(),
       rematchDuelId: duel.rematchDuelId ?? null,
+    };
+  }
+
+  /**
+   * Publicly accessible settled duel snapshot for playable `/r/[id]` share pages
+   * and `/api/og?duelId=[id]` cards. Works for live settled duels AND recent feed items.
+   */
+  getPublicDuelResult(duelId: string): PublicDuelResult | null {
+    const duel = this.state.duels[duelId];
+    if (
+      duel &&
+      duel.status === "settled" &&
+      duel.p1Symbol &&
+      duel.p2Symbol &&
+      duel.p1Direction &&
+      duel.p2Direction
+    ) {
+      const p1 = this.state.players[duel.player1Id];
+      const p2 = duel.player2Id ? this.state.players[duel.player2Id] : null;
+      const p1Ret = duel.p1ReturnPct ?? 0;
+      const p2Ret = duel.p2ReturnPct ?? 0;
+      const winnerSide: PublicDuelResult["winnerSide"] = !duel.winnerId
+        ? "draw"
+        : duel.winnerId === duel.player1Id
+          ? "p1"
+          : "p2";
+      const sparkline =
+        duel.sparkline && duel.sparkline.length >= 2
+          ? duel.sparkline
+          : this.synthesizeSparkline(duel.id, p1Ret, p2Ret);
+
+      return {
+        id: duel.id,
+        timeframe: duel.timeframe,
+        priceSource: duel.priceSource,
+        replayTapeLabel: getReplayTapeLabel(duel.replayTapeId),
+        isFadeLeader: Boolean(duel.isFadeLeader),
+        p1Handle: p1?.handle ?? "Trader",
+        p1Country: p1?.countryCode ?? "US",
+        p1Symbol: duel.p1Symbol,
+        p1Direction: duel.p1Direction,
+        p1EntryPrice: duel.p1EntryPrice,
+        p1ExitPrice: duel.p1ExitPrice,
+        p1ReturnPct: p1Ret,
+        p2Handle: p2?.handle ?? "Rival",
+        p2Country: p2?.countryCode ?? "US",
+        p2Symbol: duel.p2Symbol,
+        p2Direction: duel.p2Direction,
+        p2EntryPrice: duel.p2EntryPrice,
+        p2ExitPrice: duel.p2ExitPrice,
+        p2ReturnPct: p2Ret,
+        winnerSide,
+        pointsDelta: duel.pointsDelta,
+        settledAt: duel.settledAt ?? duel.createdAt,
+        sparkline,
+      };
+    }
+
+    const recent = this.state.recentDuels.find((r) => r.id === duelId);
+    if (!recent) return null;
+    return {
+      id: recent.id,
+      timeframe: recent.timeframe,
+      priceSource: recent.priceSource,
+      replayTapeLabel: null,
+      p1Handle: recent.winnerHandle,
+      p1Country: recent.winnerCountry,
+      p1Symbol: recent.winnerSymbol,
+      p1Direction: recent.winnerDirection,
+      p1EntryPrice: null,
+      p1ExitPrice: null,
+      p1ReturnPct: recent.winnerReturnPct,
+      p2Handle: recent.loserHandle,
+      p2Country: recent.loserCountry,
+      p2Symbol: recent.loserSymbol,
+      p2Direction: recent.loserDirection,
+      p2EntryPrice: null,
+      p2ExitPrice: null,
+      p2ReturnPct: recent.loserReturnPct,
+      winnerSide: recent.isDraw ? "draw" : "p1",
+      pointsDelta: TIMEFRAME_CONFIG[recent.timeframe].points,
+      settledAt: recent.settledAt,
+      sparkline: this.synthesizeSparkline(
+        recent.id,
+        recent.winnerReturnPct,
+        recent.loserReturnPct
+      ),
     };
   }
 
@@ -1419,10 +1815,54 @@ class GameStore {
     return Number(((dir === "up" ? 1 : -1) * asset.dayChangePct).toFixed(2));
   }
 
+  getCountryStandings(): CountryStanding[] {
+    const humans = Object.values(this.state.players).filter((p) => !p.isBot);
+    const map = new Map<string, { points: number; wins: number; players: number }>();
+
+    for (const p of humans) {
+      const code = (p.countryCode || "US").toUpperCase();
+      const cur = map.get(code) ?? { points: 0, wins: 0, players: 0 };
+      cur.points += Math.max(0, p.points);
+      cur.wins += p.wins;
+      cur.players += 1;
+      map.set(code, cur);
+    }
+
+    return Array.from(map.entries())
+      .map(([code, agg]) => ({
+        rank: 0,
+        countryCode: code,
+        countryName: getCountryInfo(code).name,
+        points: agg.points,
+        wins: agg.wins,
+        players: agg.players,
+      }))
+      .sort((a, b) => b.points - a.points || b.wins - a.wins)
+      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+  }
+
+  getCountryRankImpact(countryCode: string): CountryRankImpact | null {
+    const standings = this.getCountryStandings();
+    const idx = standings.findIndex(
+      (c) => c.countryCode === (countryCode || "US").toUpperCase()
+    );
+    if (idx < 0) return null;
+    const mine = standings[idx];
+    const above = idx > 0 ? standings[idx - 1] : null;
+    return {
+      countryCode: mine.countryCode,
+      rank: mine.rank,
+      points: mine.points,
+      pointsToNext: above ? Math.max(1, above.points - mine.points) : null,
+      nextCountryCode: above ? above.countryCode : null,
+    };
+  }
+
   getLeaderboard(): {
     topPlayers: LeaderboardEntry[];
     hotStreaks: LeaderboardEntry[];
     top10Consensus: TopPickConsensusItem[];
+    countryStandings: CountryStanding[];
     recentDuels: RecentDuelItem[];
     onlineCount: number;
     dateKey: string;
@@ -1508,9 +1948,389 @@ class GameStore {
       topPlayers,
       hotStreaks,
       top10Consensus,
+      countryStandings: this.getCountryStandings().slice(0, 20),
       recentDuels: this.state.recentDuels.slice(0, 10),
       onlineCount: this.getOnlineCount(),
       dateKey: today,
+    };
+  }
+
+  // =========================================================================
+  // LIVE CREATOR / GROUP ARENA ROOMS (`/room/[slug]`) — 2 to 500 players
+  // =========================================================================
+
+  private randomRoomSlug(): string {
+    const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+    let slug = "";
+    const bytes = crypto.randomBytes(6);
+    for (let i = 0; i < 6; i++) {
+      slug += chars[bytes[i] % chars.length];
+    }
+    return slug;
+  }
+
+  createRoom(hostId: string, rawTitle?: string, timeframe: "30s" | "1m" = "30s"): ArenaRoomView | null {
+    const host = this.state.players[hostId];
+    if (!host) return null;
+
+    // Prune stale rooms older than 6 hours to keep memory tidy
+    const cutoff = Date.now() - 6 * 3_600_000;
+    for (const [slug, r] of this.rooms.entries()) {
+      if (new Date(r.updatedAt).getTime() < cutoff) {
+        this.rooms.delete(slug);
+      }
+    }
+
+    const slug = this.randomRoomSlug();
+    const title = (rawTitle || `${host.handle}'s Arena`)
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .trim()
+      .slice(0, 42) || `${host.handle}'s Arena`;
+    const priceSource = resolvePriceSource("auto", timeframe);
+    const nowIso = new Date().toISOString();
+
+    const room: ArenaRoomRecord = {
+      slug,
+      title,
+      hostId: host.id,
+      status: "lobby",
+      round: 0,
+      timeframe,
+      priceSource,
+      replayTapeId: null,
+      replaySeed: null,
+      pickDeadlineAt: null,
+      startedAt: null,
+      endsAt: null,
+      participants: {
+        [host.id]: {
+          playerId: host.id,
+          handle: host.handle,
+          countryCode: host.countryCode,
+          symbol: null,
+          direction: null,
+          entryPrice: null,
+          currentPrice: null,
+          returnPct: null,
+          locked: false,
+          roomPoints: 0,
+          isHost: true,
+        },
+      },
+      chatMessages: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    this.rooms.set(slug, room);
+    return this.buildRoomView(room, host.id);
+  }
+
+  joinRoom(slug: string, playerId: string): ArenaRoomView | null {
+    const room = this.rooms.get(slug.toLowerCase());
+    if (!room) return null;
+    const player = this.state.players[playerId];
+    if (!player) return null;
+
+    if (!room.participants[player.id]) {
+      if (Object.keys(room.participants).length >= 500) {
+        return this.buildRoomView(room, player.id);
+      }
+      room.participants[player.id] = {
+        playerId: player.id,
+        handle: player.handle,
+        countryCode: player.countryCode,
+        symbol: null,
+        direction: null,
+        entryPrice: null,
+        currentPrice: null,
+        returnPct: null,
+        locked: false,
+        roomPoints: 0,
+        isHost: room.hostId === player.id,
+      };
+      room.updatedAt = new Date().toISOString();
+      this.emitter.emit("event", {
+        type: "room_updated",
+        roomSlug: room.slug,
+      } satisfies DuelEventPayload);
+    } else {
+      room.participants[player.id].handle = player.handle;
+      room.participants[player.id].countryCode = player.countryCode;
+    }
+
+    return this.buildRoomView(room, player.id);
+  }
+
+  async startRoomRound(
+    slug: string,
+    requesterId: string,
+    timeframe: "30s" | "1m" = "30s"
+  ): Promise<ArenaRoomView | null> {
+    const room = this.rooms.get(slug.toLowerCase());
+    if (!room) return null;
+    if (room.hostId !== requesterId) return null;
+
+    const priceSource = resolvePriceSource("auto", timeframe);
+    const tape = priceSource === "replay" ? pickRandomReplayTape() : null;
+    const now = Date.now();
+
+    room.round += 1;
+    room.timeframe = timeframe;
+    room.priceSource = priceSource;
+    room.replayTapeId = tape?.tapeId ?? null;
+    room.replaySeed = tape?.seed ?? null;
+    room.status = "picking";
+    room.pickDeadlineAt = new Date(now + 12_000).toISOString();
+    room.startedAt = null;
+    room.endsAt = null;
+    room.updatedAt = new Date(now).toISOString();
+
+    for (const p of Object.values(room.participants)) {
+      p.symbol = null;
+      p.direction = null;
+      p.entryPrice = null;
+      p.currentPrice = null;
+      p.returnPct = null;
+      p.locked = false;
+    }
+
+    this.emitter.emit("event", {
+      type: "room_updated",
+      roomSlug: room.slug,
+    } satisfies DuelEventPayload);
+
+    return this.buildRoomView(room, requesterId);
+  }
+
+  async submitRoomPick(
+    slug: string,
+    playerId: string,
+    symbol: string,
+    direction: Direction
+  ): Promise<ArenaRoomView | null> {
+    const room = this.rooms.get(slug.toLowerCase());
+    if (!room) return null;
+    if (room.status !== "picking") return this.getRoomView(slug, playerId);
+
+    this.joinRoom(slug, playerId);
+    const participant = room.participants[playerId];
+    if (!participant) return null;
+
+    const clean = symbol.trim().toUpperCase();
+    const universe = getUniverseForSource(room.priceSource);
+    if (!universe.some((a) => a.symbol === clean)) {
+      throw new Error(`Ticker ${clean} is not available in this round.`);
+    }
+
+    participant.symbol = clean;
+    participant.direction = direction;
+    participant.locked = true;
+    room.updatedAt = new Date().toISOString();
+
+    // If every participant in the room has locked in (and at least 1 player), kick off immediately!
+    const all = Object.values(room.participants);
+    if (all.length >= 1 && all.every((p) => p.locked)) {
+      await this.startRoomLiveRace(room, Date.now());
+    }
+
+    this.emitter.emit("event", {
+      type: "room_updated",
+      roomSlug: room.slug,
+    } satisfies DuelEventPayload);
+
+    return this.buildRoomView(room, playerId);
+  }
+
+  private async startRoomLiveRace(room: ArenaRoomRecord, nowMs: number) {
+    const durationMs = TIMEFRAME_CONFIG[room.timeframe].durationMs;
+    room.startedAt = new Date(nowMs).toISOString();
+    room.endsAt = new Date(nowMs + durationMs).toISOString();
+    room.status = "live";
+
+    const lockedParticipants = Object.values(room.participants).filter((p) => p.symbol && p.direction);
+    const uniqueSymbols = Array.from(new Set(lockedParticipants.map((p) => p.symbol!)));
+
+    const priceMap = new Map<string, number>();
+    await Promise.all(
+      uniqueSymbols.map(async (sym) => {
+        const px = await getDuelSymbolPrice({
+          symbol: sym,
+          priceSource: room.priceSource,
+          replayTapeId: room.replayTapeId,
+          replaySeed: room.replaySeed,
+          startedAt: room.startedAt,
+          durationMs,
+          atMs: nowMs,
+        });
+        priceMap.set(sym, px);
+      })
+    );
+
+    for (const p of lockedParticipants) {
+      const px = priceMap.get(p.symbol!) ?? 100;
+      p.entryPrice = px;
+      p.currentPrice = px;
+      p.returnPct = 0;
+    }
+    room.updatedAt = new Date(nowMs).toISOString();
+  }
+
+  private async refreshRoomPricesAndLifecycle(room: ArenaRoomRecord) {
+    const now = Date.now();
+    const durationMs = TIMEFRAME_CONFIG[room.timeframe].durationMs;
+
+    if (room.status === "picking" && room.pickDeadlineAt && now >= new Date(room.pickDeadlineAt).getTime()) {
+      const universe = getUniverseForSource(room.priceSource);
+      for (const p of Object.values(room.participants)) {
+        if (!p.symbol) {
+          const rand = universe[Math.floor(Math.random() * universe.length)];
+          p.symbol = rand.symbol;
+          p.direction = "up";
+          p.locked = true;
+        }
+      }
+      await this.startRoomLiveRace(room, now);
+      this.emitter.emit("event", {
+        type: "room_updated",
+        roomSlug: room.slug,
+      } satisfies DuelEventPayload);
+    }
+
+    if (room.status === "live" && room.endsAt) {
+      const endMs = new Date(room.endsAt).getTime();
+      const evalMs = Math.min(now, endMs);
+      const active = Object.values(room.participants).filter((p) => p.symbol && p.direction);
+      const uniqueSymbols = Array.from(new Set(active.map((p) => p.symbol!)));
+
+      const priceMap = new Map<string, number>();
+      await Promise.all(
+        uniqueSymbols.map(async (sym) => {
+          const px = await getDuelSymbolPrice({
+            symbol: sym,
+            priceSource: room.priceSource,
+            replayTapeId: room.replayTapeId,
+            replaySeed: room.replaySeed,
+            startedAt: room.startedAt,
+            durationMs,
+            atMs: evalMs,
+          });
+          priceMap.set(sym, px);
+        })
+      );
+
+      for (const p of active) {
+        const px = priceMap.get(p.symbol!) ?? p.entryPrice ?? 100;
+        p.currentPrice = px;
+        p.returnPct = computeDirectionalReturnPct(p.entryPrice ?? px, px, p.direction!);
+      }
+
+      if (now >= endMs) {
+        room.status = "settled";
+        // Award room points: Top 1 gets +3, Top 2 gets +2, Top 3 gets +1
+        const ranked = [...active].sort((a, b) => (b.returnPct ?? -999) - (a.returnPct ?? -999));
+        const rewards = [3, 2, 1];
+        ranked.slice(0, 3).forEach((p, idx) => {
+          p.roomPoints += rewards[idx] ?? 1;
+          const profile = this.state.players[p.playerId];
+          if (profile && !profile.isBot && idx === 0 && ranked.length >= 2) {
+            profile.points += 1;
+          }
+        });
+        room.updatedAt = new Date(now).toISOString();
+        this.scheduleSave();
+        this.emitter.emit("event", {
+          type: "room_updated",
+          roomSlug: room.slug,
+        } satisfies DuelEventPayload);
+      }
+    }
+  }
+
+  async getRoomView(slug: string, viewerId: string): Promise<ArenaRoomView | null> {
+    const room = this.rooms.get(slug.toLowerCase());
+    if (!room) return null;
+    await this.refreshRoomPricesAndLifecycle(room);
+    return this.buildRoomView(room, viewerId);
+  }
+
+  addRoomChat(
+    slug: string,
+    playerId: string,
+    rawText: string
+  ): { ok: true; message: RoomChatMessage } | { ok: false; error: string; status: number } {
+    const room = this.rooms.get(slug.toLowerCase());
+    if (!room) return { ok: false, error: "Room not found.", status: 404 };
+    const sender = this.state.players[playerId];
+    if (!sender) return { ok: false, error: "Player not found.", status: 403 };
+
+    const mutedUntil = this.chatMutedUntil.get(playerId) ?? 0;
+    if (mutedUntil > Date.now()) {
+      return { ok: false, error: "Chat is temporarily muted.", status: 403 };
+    }
+
+    const mod = moderateChatMessage(rawText);
+    if (!mod.allowed) {
+      return { ok: false, error: mod.reason ?? "Message blocked.", status: 400 };
+    }
+
+    const msg: RoomChatMessage = {
+      id: crypto.randomUUID(),
+      roomSlug: room.slug,
+      senderId: sender.id,
+      senderHandle: sender.handle,
+      senderCountry: sender.countryCode,
+      text: mod.sanitized,
+      createdAt: new Date().toISOString(),
+    };
+    room.chatMessages.push(msg);
+    if (room.chatMessages.length > 80) room.chatMessages.shift();
+    room.updatedAt = new Date().toISOString();
+
+    this.emitter.emit("event", {
+      type: "room_chat",
+      roomSlug: room.slug,
+      roomChatMessage: msg,
+    } satisfies DuelEventPayload);
+
+    return { ok: true, message: msg };
+  }
+
+  private buildRoomView(room: ArenaRoomRecord, viewerId: string): ArenaRoomView {
+    const host = this.state.players[room.hostId];
+    const hideOthersPicks = room.status === "picking";
+    const participants = Object.values(room.participants)
+      .map((p) => ({
+        ...p,
+        symbol: hideOthersPicks && p.playerId !== viewerId ? null : p.symbol,
+        direction: hideOthersPicks && p.playerId !== viewerId ? null : p.direction,
+      }))
+      .sort((a, b) => {
+        if (room.status === "live" || room.status === "settled") {
+          return (b.returnPct ?? -999) - (a.returnPct ?? -999) || b.roomPoints - a.roomPoints;
+        }
+        return b.roomPoints - a.roomPoints || (b.isHost ? 1 : 0) - (a.isHost ? 1 : 0);
+      });
+
+    return {
+      slug: room.slug,
+      title: room.title,
+      hostId: room.hostId,
+      hostHandle: host?.handle ?? "Host",
+      hostCountry: host?.countryCode ?? "US",
+      status: room.status,
+      round: room.round,
+      timeframe: room.timeframe,
+      priceSource: room.priceSource,
+      replayTapeLabel: room.status === "settled" ? getReplayTapeLabel(room.replayTapeId) : null,
+      pickDeadlineAt: room.pickDeadlineAt,
+      startedAt: room.startedAt,
+      endsAt: room.endsAt,
+      participants,
+      myParticipant: participants.find((p) => p.playerId === viewerId) ?? null,
+      isHost: room.hostId === viewerId,
+      chatMessages: [...room.chatMessages],
+      serverNow: new Date().toISOString(),
     };
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { MessageCircle, Send } from "lucide-react";
+import { Flag, MessageCircle, Send, Volume2, VolumeX } from "lucide-react";
 import { countryCodeToFlag } from "@/lib/countries";
 import type { ChatMessage, DuelPlayerSnapshot } from "@/lib/types";
 
@@ -25,14 +25,20 @@ export function RivalChatBox({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [reported, setReported] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const visibleMessages = muted
+    ? messages.filter((m) => m.senderId === me?.id)
+    : messages;
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages.length]);
+  }, [visibleMessages.length]);
 
   const sendText = async (raw: string) => {
     const text = raw.trim();
@@ -61,6 +67,15 @@ export function RivalChatBox({
     }
   };
 
+  const handleReport = async () => {
+    if (reported) return;
+    setReported(true);
+    setMuted(true);
+    await fetch(`/api/duels/${encodeURIComponent(duelId)}/report`, {
+      method: "POST",
+    }).catch(() => {});
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void sendText(draft);
@@ -74,18 +89,42 @@ export function RivalChatBox({
       aria-label="Rival chat"
       className="tv-card flex flex-col overflow-hidden"
     >
-      {/* Compact Header: shows ONLY rival flag + username */}
-      <div className="flex items-center justify-between border-b border-[var(--line)] px-3.5 py-2">
+      {/* Compact Header: shows ONLY rival flag + username + Mute/Report safety actions */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-3.5 py-2">
         <div className="flex items-center gap-2 text-xs font-bold text-[var(--ink)]">
           <MessageCircle className="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>Rival Chat</span>
         </div>
-        <div
-          id="rival-chat-identity"
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--bg)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]"
-        >
-          <span>{oppFlag}</span>
-          <span>{opponent.handle}</span>
+
+        <div className="flex items-center gap-1.5">
+          <div
+            id="rival-chat-identity"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--bg)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]"
+          >
+            <span>{oppFlag}</span>
+            <span>{opponent.handle}</span>
+          </div>
+          <button
+            type="button"
+            id="mute-rival-btn"
+            onClick={() => setMuted((m) => !m)}
+            title={muted ? "Unmute rival" : "Mute rival"}
+            aria-label={muted ? "Unmute rival" : "Mute rival"}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] transition hover:text-[var(--ink)]"
+          >
+            {muted ? <VolumeX className="h-3 w-3 text-[var(--down)]" /> : <Volume2 className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            id="report-rival-btn"
+            disabled={reported}
+            onClick={handleReport}
+            title={reported ? "Rival reported & muted" : "Report rival"}
+            aria-label="Report rival"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--bg)] text-[var(--muted)] transition hover:text-[var(--down)] disabled:opacity-50"
+          >
+            <Flag className="h-3 w-3" />
+          </button>
         </div>
       </div>
 
@@ -94,7 +133,14 @@ export function RivalChatBox({
         ref={scrollRef}
         className="flex max-h-[155px] min-h-[78px] flex-col gap-2 overflow-y-auto px-3.5 py-2.5"
       >
-        {messages.length === 0 ? (
+        {muted && (
+          <div className="rounded-lg bg-[var(--bg)] px-2.5 py-1 text-center text-[11px] font-medium text-[var(--muted)]">
+            {reported
+              ? "Rival reported & muted for this duel."
+              : "Rival muted. Tap the speaker icon to unmute."}
+          </div>
+        )}
+        {visibleMessages.length === 0 ? (
           <div className="my-auto flex flex-col items-center gap-2 py-1 text-center">
             <p className="m-0 text-xs text-[var(--muted)]">
               Say hi to {oppFlag} <strong className="text-[var(--ink)]">{opponent.handle}</strong> — only usernames &amp; country flags are shown.
@@ -114,7 +160,7 @@ export function RivalChatBox({
             </div>
           </div>
         ) : (
-          messages.map((msg) => {
+          visibleMessages.map((msg) => {
             const isMine = me?.id === msg.senderId;
             return (
               <div
@@ -174,7 +220,10 @@ export function RivalChatBox({
         </button>
       </form>
       {error && (
-        <div className="px-3.5 pb-2 text-[11px] font-semibold text-[var(--down)]">
+        <div
+          id="rival-chat-error"
+          className="px-3.5 pb-2 text-[11px] font-semibold text-[var(--down)]"
+        >
           {error}
         </div>
       )}

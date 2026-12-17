@@ -47,6 +47,7 @@ export interface PlayerProfile {
   todayPickDirection: Direction | null;
   todayPickDate: string | null; // YYYY-MM-DD UTC
   todayPickEntryPrice: number | null;
+  dailyHistory?: Record<string, "win" | "loss" | "pending">; // YYYY-MM-DD -> result
   countryAutoDetected?: boolean;
   countryManual?: boolean;
   isBot: boolean;
@@ -84,6 +85,20 @@ export interface SeriesSnapshot {
   seriesWinnerRole: "me" | "opponent" | null;
 }
 
+export interface DuelSparkPoint {
+  t: number; // 0..1
+  p1: number; // returnPct
+  p2: number; // returnPct
+}
+
+export interface CountryRankImpact {
+  countryCode: string;
+  rank: number;
+  points: number;
+  pointsToNext: number | null;
+  nextCountryCode: string | null;
+}
+
 export interface DuelRecord {
   id: string;
   inviteCode: string | null;
@@ -110,6 +125,9 @@ export interface DuelRecord {
   p2IsGhost: boolean;
   p2IsBot: boolean;
   p2PlannedPickAt: string | null;
+  isFadeLeader?: boolean;
+  fadeTargetHandle?: string | null;
+  sparkline?: DuelSparkPoint[];
   winnerId: string | null;
   pointsDelta: number;
   eloDelta: number;
@@ -162,6 +180,10 @@ export interface DuelView {
   newCountryStamp: string | null;
   newAchievements: string[];
   opponentKind: "human" | "ghost" | "bot" | null; // revealed only once settled
+  isFadeLeader?: boolean;
+  fadeTargetHandle?: string | null;
+  countryImpact?: CountryRankImpact | null;
+  sparkline?: DuelSparkPoint[];
   series: SeriesSnapshot | null;
   chatMessages: ChatMessage[];
   pickDeadlineAt: string | null;
@@ -221,11 +243,27 @@ export interface TopPickConsensusItem {
   pickedByHandles: string[];
 }
 
+export interface CountryStanding {
+  rank: number;
+  countryCode: string;
+  countryName: string;
+  points: number;
+  wins: number;
+  players: number;
+}
+
+export interface DailyDayCell {
+  dateKey: string;
+  status: "win" | "loss" | "pending" | "empty";
+}
+
 export interface DailyDuelState {
   dateKey: string; // YYYY-MM-DD UTC
   benchmarkSymbol: string;
   benchmarkReturnPct: number;
   totalParticipants: number;
+  nextSettleAt: string;
+  weekGrid: DailyDayCell[];
   myPick: {
     symbol: string;
     direction: Direction;
@@ -236,6 +274,32 @@ export interface DailyDuelState {
     spreadBps: number;
   } | null;
   dailyStreak: number;
+}
+
+export interface PublicDuelResult {
+  id: string;
+  timeframe: Timeframe;
+  priceSource: PriceSource;
+  replayTapeLabel: string | null;
+  isFadeLeader?: boolean;
+  p1Handle: string;
+  p1Country: string;
+  p1Symbol: string;
+  p1Direction: Direction;
+  p1EntryPrice: number | null;
+  p1ExitPrice: number | null;
+  p1ReturnPct: number;
+  p2Handle: string;
+  p2Country: string;
+  p2Symbol: string;
+  p2Direction: Direction;
+  p2EntryPrice: number | null;
+  p2ExitPrice: number | null;
+  p2ReturnPct: number;
+  winnerSide: "p1" | "p2" | "draw";
+  pointsDelta: number;
+  settledAt: string;
+  sparkline: DuelSparkPoint[];
 }
 
 export interface MarketSnapshotQuote {
@@ -270,3 +334,51 @@ export interface ReactionEvent {
   emoji: string;
   createdAt: string;
 }
+
+export type ArenaRoomStatus = "lobby" | "picking" | "live" | "settled";
+
+export interface ArenaRoomParticipant {
+  playerId: string;
+  handle: string;
+  countryCode: string;
+  symbol: string | null;
+  direction: Direction | null;
+  entryPrice: number | null;
+  currentPrice: number | null;
+  returnPct: number | null;
+  locked: boolean;
+  roomPoints: number;
+  isHost: boolean;
+}
+
+export interface RoomChatMessage {
+  id: string;
+  roomSlug: string;
+  senderId: string;
+  senderHandle: string;
+  senderCountry: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ArenaRoomView {
+  slug: string;
+  title: string;
+  hostId: string;
+  hostHandle: string;
+  hostCountry: string;
+  status: ArenaRoomStatus;
+  round: number;
+  timeframe: "30s" | "1m";
+  priceSource: PriceSource;
+  replayTapeLabel: string | null;
+  pickDeadlineAt: string | null;
+  startedAt: string | null;
+  endsAt: string | null;
+  participants: ArenaRoomParticipant[];
+  myParticipant: ArenaRoomParticipant | null;
+  isHost: boolean;
+  chatMessages: RoomChatMessage[];
+  serverNow: string;
+}
+

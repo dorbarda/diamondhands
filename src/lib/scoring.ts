@@ -115,6 +115,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   { code: "crypto_degen", title: "24/7 Degen", description: "Win a live 24/7 crypto duel", icon: "₿" },
   { code: "tape_master", title: "Tape Reader", description: "Win a Market Replay Tape duel", icon: "📼" },
   { code: "long_game", title: "Diamond Hands", description: "Win a 1h or 1d async contest", icon: "💎" },
+  { code: "giant_killer", title: "Giant Killer", description: "Beat the #1 player's daily pick in a Fade #1 duel", icon: "🗡️" },
 ];
 
 export interface AchievementEvalInput {
@@ -126,6 +127,7 @@ export interface AchievementEvalInput {
   uniqueCountriesBeaten: number;
   priceSource: "live_crypto" | "live_stocks" | "replay";
   timeframe: Timeframe;
+  isFadeLeader?: boolean;
   existingCodes: Set<string>;
 }
 
@@ -152,6 +154,7 @@ export function evaluateNewAchievements(input: AchievementEvalInput): string[] {
   check("crypto_degen", input.priceSource === "live_crypto");
   check("tape_master", input.priceSource === "replay");
   check("long_game", input.timeframe === "1h" || input.timeframe === "1d");
+  check("giant_killer", Boolean(input.isFadeLeader));
 
   return earned;
 }

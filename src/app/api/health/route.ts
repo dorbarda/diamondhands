@@ -6,12 +6,13 @@ const BOOT_MS = Date.now();
 
 export async function GET() {
   const store = getGameStore();
+  const meta = store.getHealthMeta();
   return NextResponse.json({
     ok: true,
     service: "diamondhands",
     uptimeSec: Math.floor((Date.now() - BOOT_MS) / 1000),
-    onlineCount: store.getOnlineCount(),
-    storage: isSupabaseConfigured() ? "supabase+local" : "local",
+    ...meta,
+    supabaseSync: isSupabaseConfigured(),
     timestamp: new Date().toISOString(),
   });
 }

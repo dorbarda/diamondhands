@@ -23,10 +23,10 @@ export async function POST(
     return jsonWithSession({ error: "Message text is required" }, player, shouldSetCookie, 400);
   }
 
-  const message = getGameStore().addChatMessage(id, player.id, body.text);
-  if (!message) {
-    return jsonWithSession({ error: "Unable to send message" }, player, shouldSetCookie, 403);
+  const result = getGameStore().sendModeratedChatMessage(id, player.id, body.text);
+  if (!result.ok) {
+    return jsonWithSession({ error: result.error }, player, shouldSetCookie, result.status);
   }
 
-  return jsonWithSession({ message }, player, shouldSetCookie);
+  return jsonWithSession({ message: result.message }, player, shouldSetCookie);
 }

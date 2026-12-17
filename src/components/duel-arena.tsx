@@ -7,11 +7,13 @@ import {
   Copy,
   Download,
   Flame,
+  Link2,
   Loader2,
   RotateCcw,
   Share2,
   SkipForward,
   Swords,
+  WifiOff,
 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
@@ -19,6 +21,7 @@ import { DualRaceChart, type RacePoint } from "@/components/dual-race-chart";
 import { TickerPicker } from "@/components/ticker-picker";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { RivalChatBox } from "@/components/rival-chat-box";
+import { WinConfetti } from "@/components/win-confetti";
 import { countryCodeToFlag, getCountryInfo } from "@/lib/countries";
 import { getPriceSourceBadge } from "@/lib/market-hours";
 import {
@@ -67,6 +70,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [reconnecting, setReconnecting] = useState(false);
 
   // Picking controls
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
@@ -79,11 +83,13 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const [myLiveRet, setMyLiveRet] = useState<number>(0);
   const [oppLiveRet, setOppLiveRet] = useState<number>(0);
   const [racePoints, setRacePoints] = useState<RacePoint[]>([]);
+  const [overtakeToast, setOvertakeToast] = useState<"me" | "opponent" | null>(null);
 
   // Reactions, Chat & UI actions
   const [floating, setFloating] = useState<FloatingEmoji[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [copiedRecap, setCopiedRecap] = useState(false);
+  const [copiedResultLink, setCopiedResultLink] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [findingNext, setFindingNext] = useState(false);
   const [rematching, setRematching] = useState(false);
@@ -92,6 +98,8 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const settlingRef = useRef(false);
   const lastTickSecRef = useRef<number | null>(null);
   const myPlayerIdRef = useRef<string | null>(null);
+  const prevLeaderRef = useRef<"me" | "opponent" | null>(null);
+  const overtakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const appendChatMessage = useCallback((msg: ChatMessage) => {
     setChatMessages((prev) =>
@@ -131,54 +139,92 @@ export function DuelArena({ duelId }: { duelId: string }) {
     }
   }, [duelId, refreshSession, soundEnabled]);
 
-  // Initial load + SSE realtime stream
+  // Initial load + auto-reconnecting SSE stream with exponential backoff
   useEffect(() => {
     let active = true;
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
     settledSoundPlayedRef.current = false;
     settlingRef.current = false;
+    prevLeaderRef.current = null;
+
     Promise.resolve().then(() => {
       if (active) void fetchDuel();
     });
 
-    const es = new EventSource(`/api/events?duelId=${encodeURIComponent(duelId)}`);
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as {
-          type?: string;
-          reaction?: ReactionEvent;
-          chatMessage?: ChatMessage;
-        };
-        if (msg.type === "duel_updated") {
-          void fetchDuel();
-        } else if (msg.type === "chat" && msg.chatMessage) {
-          appendChatMessage(msg.chatMessage);
-          if (msg.chatMessage.senderId !== myPlayerIdRef.current) {
-            playSound("reaction", soundEnabled);
+    const connect = () => {
+      if (!active) return;
+      es = new EventSource(`/api/events?duelId=${encodeURIComponent(duelId)}`);
+      es.onopen = () => {
+        attempt = 0;
+        if (active) setReconnecting(false);
+      };
+      es.onerror = () => {
+        if (!active) return;
+        es?.close();
+        setReconnecting(true);
+        const delay = Math.min(8000, 1000 * Math.pow(1.6, attempt));
+        attempt += 1;
+        retryTimer = setTimeout(() => {
+          if (active) {
+            void fetchDuel();
+            connect();
           }
-        } else if (msg.type === "reaction" && msg.reaction) {
-          const r = msg.reaction;
-          playSound("reaction", soundEnabled);
-          setFloating((prev) => [
-            ...prev.slice(-10),
-            {
-              id: r.id,
-              emoji: r.emoji,
-              fromMe: myPlayerIdRef.current === r.fromPlayerId,
-              leftPct: 18 + Math.random() * 64,
-            },
-          ]);
-          setTimeout(() => {
-            setFloating((prev) => prev.filter((item) => item.id !== r.id));
-          }, 1600);
+        }, delay);
+      };
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as {
+            type?: string;
+            reaction?: ReactionEvent;
+            chatMessage?: ChatMessage;
+          };
+          if (msg.type === "duel_updated") {
+            void fetchDuel();
+          } else if (msg.type === "chat" && msg.chatMessage) {
+            appendChatMessage(msg.chatMessage);
+            if (msg.chatMessage.senderId !== myPlayerIdRef.current) {
+              playSound("reaction", soundEnabled);
+            }
+          } else if (msg.type === "reaction" && msg.reaction) {
+            const r = msg.reaction;
+            playSound("reaction", soundEnabled);
+            setFloating((prev) => [
+              ...prev.slice(-10),
+              {
+                id: r.id,
+                emoji: r.emoji,
+                fromMe: myPlayerIdRef.current === r.fromPlayerId,
+                leftPct: 18 + Math.random() * 64,
+              },
+            ]);
+            setTimeout(() => {
+              setFloating((prev) => prev.filter((item) => item.id !== r.id));
+            }, 1600);
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
+      };
+    };
+
+    connect();
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void fetchDuel();
       }
     };
+    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       active = false;
-      es.close();
+      if (retryTimer) clearTimeout(retryTimer);
+      if (overtakeTimerRef.current) clearTimeout(overtakeTimerRef.current);
+      document.removeEventListener("visibilitychange", onVisibility);
+      es?.close();
     };
   }, [duelId, fetchDuel, appendChatMessage, soundEnabled]);
 
@@ -243,6 +289,19 @@ export function DuelArena({ duelId }: { duelId: string }) {
         setMyLiveRet(tick.myReturnPct);
         setOppLiveRet(tick.opponentReturnPct);
 
+        // Live overtake detection
+        const diff = tick.myReturnPct - tick.opponentReturnPct;
+        if (Math.abs(diff) >= 0.005) {
+          const curLeader: "me" | "opponent" = diff > 0 ? "me" : "opponent";
+          if (prevLeaderRef.current && prevLeaderRef.current !== curLeader) {
+            setOvertakeToast(curLeader);
+            playSound("reaction", soundEnabled);
+            if (overtakeTimerRef.current) clearTimeout(overtakeTimerRef.current);
+            overtakeTimerRef.current = setTimeout(() => setOvertakeToast(null), 1900);
+          }
+          prevLeaderRef.current = curLeader;
+        }
+
         const progress = Math.max(0, Math.min(1, (tick.serverNow - startMs) / duration));
         setRacePoints((prev) => {
           const base = prev.length === 0 ? [{ t: 0, myRet: 0, oppRet: 0 }] : prev;
@@ -267,7 +326,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
     }, pollMs);
 
     return () => clearInterval(interval);
-  }, [duel, clockOffsetMs, fetchDuel]);
+  }, [duel, clockOffsetMs, fetchDuel, soundEnabled]);
 
   // Trigger authoritative settlement right at 00:00 + soft tick sound in final 3s
   useEffect(() => {
@@ -426,14 +485,24 @@ export function DuelArena({ duelId }: { duelId: string }) {
   }, [duel]);
 
   const handleCopyRecap = async () => {
-    if (!sharePayload) return;
+    if (!sharePayload || !duel) return;
+    const resultUrl =
+      typeof window !== "undefined" ? `${window.location.origin}/r/${duel.id}` : undefined;
     const text = formatShareText({
       ...sharePayload,
-      inviteUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+      inviteUrl: resultUrl,
     });
     await navigator.clipboard.writeText(text).catch(() => {});
     setCopiedRecap(true);
     setTimeout(() => setCopiedRecap(false), 2000);
+  };
+
+  const handleCopyResultLink = async () => {
+    if (!duel) return;
+    const url = `${window.location.origin}/r/${duel.id}`;
+    await navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedResultLink(true);
+    setTimeout(() => setCopiedResultLink(false), 2000);
   };
 
   const handleDownloadCard = () => {
@@ -495,6 +564,13 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const clashDeadlineMs = duel.clashDeadlineAt ? new Date(duel.clashDeadlineAt).getTime() : 0;
 
   const isRevealPhase = duel.status === "live" && startMs > nowMs;
+  const remainingLiveMs = duel.status === "live" && !isRevealPhase ? endMs - nowMs : 0;
+  const isFinal5s =
+    duel.status === "live" &&
+    !isRevealPhase &&
+    (duel.timeframe === "30s" || duel.timeframe === "1m") &&
+    remainingLiveMs > 0 &&
+    remainingLiveMs <= 5_000;
   const displayMyRet = duel.status === "settled" ? duel.myPick.returnPct ?? 0 : myLiveRet;
   const displayOppRet =
     duel.status === "settled" ? duel.opponentPick.returnPct ?? 0 : oppLiveRet;
@@ -515,9 +591,20 @@ export function DuelArena({ duelId }: { duelId: string }) {
 
   return (
     <div className="relative z-10 flex min-h-dvh flex-col">
+      <WinConfetti active={duel.status === "settled" && duel.winnerRole === "me"} />
       <Navbar />
 
       <main className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-3 px-4 pb-8 pt-1">
+        {reconnecting && (
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 rounded-xl border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.14)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
+          >
+            <WifiOff className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>Reconnecting to live tape...</span>
+          </div>
+        )}
+
         {/* Match Status Bar */}
         <div className="paper-card flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
           {/* Left: You */}
@@ -542,7 +629,9 @@ export function DuelArena({ duelId }: { duelId: string }) {
           <div className="flex flex-col items-center">
             <span
               id="arena-timer"
-              className="tabular font-mono-ticker text-lg font-black leading-none tracking-tight"
+              className={`tabular font-mono-ticker text-lg font-black leading-none tracking-tight ${
+                isFinal5s ? "animate-urgent-pulse text-[var(--accent)]" : ""
+              }`}
             >
               {timerText}
             </span>
@@ -591,6 +680,14 @@ export function DuelArena({ duelId }: { duelId: string }) {
         {/* STAGE 1: Blind Pick & Clash */}
         {(duel.status === "picking" || duel.status === "clash") && (
           <div className="paper-card animate-rise flex flex-col gap-3 p-4 sm:p-5">
+            {duel.isFadeLeader && (
+              <div
+                id="fade-leader-banner"
+                className="rounded-xl border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.14)] px-3.5 py-2 text-center text-xs font-bold text-[var(--ink)]"
+              >
+                🗡️ FADE #1 CHALLENGE — Beat {duel.fadeTargetHandle ?? "the #1 leader"}&apos;s locked daily pick to unlock the Giant Killer badge!
+              </div>
+            )}
             {duel.status === "clash" ? (
               <div className="rounded-xl border-2 border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.26)] px-3.5 py-2.5 text-center text-sm font-bold">
                 ⚡ CLASH! You both picked ${duel.myPick.symbol}{" "}
@@ -798,7 +895,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   </div>
 
                   {/* Quick Share Buttons */}
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       id="copy-recap-btn"
@@ -811,7 +908,24 @@ export function DuelArena({ duelId }: { duelId: string }) {
                         </>
                       ) : (
                         <>
-                          <Share2 className="h-3.5 w-3.5" /> Copy Recap
+                          <Share2 className="h-3.5 w-3.5" /> Share Recap
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      id="copy-result-link-btn"
+                      onClick={handleCopyResultLink}
+                      className="pill-control !h-9 !rounded-xl !px-3 !text-xs"
+                      title="Copy Playable Result Link"
+                    >
+                      {copiedResultLink ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[var(--up)]" /> Link Copied
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-3.5 w-3.5" /> Link
                         </>
                       )}
                     </button>
@@ -826,6 +940,49 @@ export function DuelArena({ duelId }: { duelId: string }) {
                     </button>
                   </div>
                 </div>
+
+                {/* Country World Cup Impact Banner */}
+                {duel.countryImpact && (
+                  <div
+                    id="country-impact-banner"
+                    className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)]"
+                  >
+                    <span>
+                      🌍{" "}
+                      {duel.countryImpact.rank === 1 ? (
+                        <>
+                          Your win keeps{" "}
+                          <strong>
+                            {countryCodeToFlag(duel.countryImpact.countryCode)}{" "}
+                            {getCountryInfo(duel.countryImpact.countryCode).name}
+                          </strong>{" "}
+                          at <strong>#1</strong> in the World Cup!
+                        </>
+                      ) : (
+                        <>
+                          Your win boosted{" "}
+                          <strong>
+                            {countryCodeToFlag(duel.countryImpact.countryCode)}{" "}
+                            {getCountryInfo(duel.countryImpact.countryCode).name}
+                          </strong>{" "}
+                          to <strong>#{duel.countryImpact.rank}</strong>
+                          {duel.countryImpact.pointsToNext !== null &&
+                            duel.countryImpact.nextCountryCode && (
+                              <>
+                                {" "}
+                                — {duel.countryImpact.pointsToNext} pts behind{" "}
+                                {countryCodeToFlag(duel.countryImpact.nextCountryCode)}{" "}
+                                {getCountryInfo(duel.countryImpact.nextCountryCode).name}
+                              </>
+                            )}
+                        </>
+                      )}
+                    </span>
+                    <span className="tabular font-bold text-[var(--accent)]">
+                      +{duel.countryImpact.points} pts
+                    </span>
+                  </div>
+                )}
 
                 {/* New Vault Flag / Achievements Callout */}
                 {(duel.newCountryStamp || duel.newAchievements.length > 0) && (
@@ -907,6 +1064,25 @@ export function DuelArena({ duelId }: { duelId: string }) {
                     </span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Live Overtake Flash Toast */}
+            {overtakeToast && duel.status === "live" && (
+              <div
+                id="overtake-toast"
+                className="animate-rise rounded-xl border px-3.5 py-2 text-center text-xs font-extrabold tracking-wide"
+                style={{
+                  background:
+                    overtakeToast === "me" ? "var(--up-bg)" : "var(--down-bg)",
+                  borderColor:
+                    overtakeToast === "me" ? "var(--up-border)" : "var(--down-border)",
+                  color: overtakeToast === "me" ? "var(--up)" : "var(--down)",
+                }}
+              >
+                {overtakeToast === "me"
+                  ? "⚡ YOU TOOK THE LEAD! HOLD YOUR NERVE!"
+                  : "⚠️ RIVAL JUST OVERTOOK YOU!"}
               </div>
             )}
 
