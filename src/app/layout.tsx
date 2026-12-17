@@ -27,8 +27,18 @@ const jetbrainsMono = JetBrains_Mono({
 function resolveMetadataBase(): URL {
   const explicit = process.env.NEXT_PUBLIC_SITE_URL;
   if (explicit) return new URL(explicit);
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
+    return new URL(`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`);
+  }
+  if (process.env.RAILWAY_STATIC_URL) {
+    const raw = process.env.RAILWAY_STATIC_URL;
+    return new URL(raw.startsWith("http") ? raw : `https://${raw}`);
+  }
   if (process.env.VERCEL_URL) return new URL(`https://${process.env.VERCEL_URL}`);
   if (process.env.FLY_APP_NAME) return new URL(`https://${process.env.FLY_APP_NAME}.fly.dev`);
+  if (process.env.NODE_ENV === "production") {
+    return new URL("https://diamondhands-production.up.railway.app");
+  }
   return new URL("http://localhost:3005");
 }
 

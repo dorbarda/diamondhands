@@ -4,7 +4,6 @@ import React, { useMemo, useState } from "react";
 import { Check, Download, Link2, MessageCircle, Send, Share2 } from "lucide-react";
 import {
   downloadMatchCardPng,
-  formatShareText,
   getTelegramShareUrl,
   getWhatsAppShareUrl,
   getXShareUrl,
@@ -35,9 +34,18 @@ export function MatchCardShareBar({
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
+  const gameHomeUrl = useMemo(() => {
+    if (typeof window !== "undefined") return window.location.origin;
+    try {
+      return new URL(resultUrl).origin;
+    } catch {
+      return resultUrl;
+    }
+  }, [resultUrl]);
+
   const payload = useMemo(
-    () => ({ ...card, inviteUrl: resultUrl }),
-    [card, resultUrl]
+    () => ({ ...card, inviteUrl: gameHomeUrl }),
+    [card, gameHomeUrl]
   );
 
   const previewDataUrl = useMemo(() => {
@@ -45,18 +53,12 @@ export function MatchCardShareBar({
     return renderMatchCardDataUrl(payload);
   }, [payload, showPreview]);
 
-  const shareText = useMemo(() => formatShareText(payload), [payload]);
-  const xText = useMemo(
-    () => formatShareText({ ...card, inviteUrl: undefined }),
-    [card]
-  );
-
   const handleNativeShare = async () => {
     const mode = await shareMatchCardNative(payload);
     if (mode === "downloaded") {
-      setShareFeedback("Card PNG saved & link copied!");
+      setShareFeedback("Image saved & link copied!");
     } else if (mode === "shared_file") {
-      setShareFeedback("Card shared!");
+      setShareFeedback("Image shared!");
     } else {
       setShareFeedback("Shared!");
     }
@@ -97,12 +99,12 @@ export function MatchCardShareBar({
           className="pill-control !h-9 !rounded-xl !border-[var(--accent-edge)] !bg-[var(--ink)] !px-3.5 !text-xs !font-bold !text-[var(--bg)] hover:opacity-90"
         >
           <Share2 className="h-3.5 w-3.5" />
-          <span>{shareFeedback ?? "Share Card"}</span>
+          <span>{shareFeedback ?? "Share Image"}</span>
         </button>
 
         <a
           id="share-card-whatsapp-btn"
-          href={getWhatsAppShareUrl(shareText)}
+          href={getWhatsAppShareUrl(resultUrl)}
           target="_blank"
           rel="noopener noreferrer"
           className="pill-control !h-9 !rounded-xl !px-3.5 !text-xs !font-bold no-underline"
@@ -118,7 +120,7 @@ export function MatchCardShareBar({
 
         <a
           id="share-card-x-btn"
-          href={getXShareUrl(xText, resultUrl)}
+          href={getXShareUrl(undefined, resultUrl)}
           target="_blank"
           rel="noopener noreferrer"
           className="pill-control !h-9 !rounded-xl !px-3.5 !text-xs !font-bold no-underline"

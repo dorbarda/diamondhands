@@ -80,6 +80,9 @@ describe("share", () => {
   it("builds valid WhatsApp, X, and Telegram share URLs", () => {
     expect(getWhatsAppShareUrl("hello world")).toBe("https://wa.me/?text=hello%20world");
     expect(getXShareUrl("beat me", "https://dh.gg/r/1")).toContain("https://x.com/intent/tweet?");
+    expect(getXShareUrl(undefined, "https://dh.gg/r/1")).toBe(
+      "https://x.com/intent/tweet?url=https%3A%2F%2Fdh.gg%2Fr%2F1"
+    );
     expect(getTelegramShareUrl("join", "https://dh.gg/d/ABC123")).toContain("https://t.me/share/url?");
   });
 });

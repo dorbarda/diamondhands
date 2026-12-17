@@ -28,8 +28,9 @@ export function getWhatsAppShareUrl(text: string): string {
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
-export function getXShareUrl(text: string, url?: string): string {
-  const params = new URLSearchParams({ text });
+export function getXShareUrl(text?: string, url?: string): string {
+  const params = new URLSearchParams();
+  if (text) params.set("text", text);
   if (url) params.set("url", url);
   return `https://x.com/intent/tweet?${params.toString()}`;
 }
@@ -333,9 +334,9 @@ export function downloadMatchCardPng(input: ShareCardInput): boolean {
 export async function shareMatchCardNative(
   input: ShareCardInput
 ): Promise<"shared_file" | "shared_link" | "downloaded"> {
-  const text = formatShareText(input);
-  const url = input.inviteUrl;
-  const title = `DiamondHands: $${input.mySymbol} vs $${input.oppSymbol}`;
+  const gameUrl =
+    input.inviteUrl ||
+    (typeof window !== "undefined" ? window.location.origin : "");
 
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
@@ -350,11 +351,15 @@ export async function shareMatchCardNative(
           typeof navigator.canShare === "function" &&
           navigator.canShare({ files: [file] })
         ) {
-          await navigator.share({ files: [file], title, text });
+          // Share ONLY the matchup PNG image + clean link to the game
+          await navigator.share({
+            files: [file],
+            text: gameUrl || undefined,
+          });
           return "shared_file";
         }
       }
-      await navigator.share({ title, text, url });
+      await navigator.share({ url: gameUrl || undefined });
       return "shared_link";
     } catch (err) {
       // User cancelled native share sheet — do not force download
@@ -365,8 +370,8 @@ export async function shareMatchCardNative(
   }
 
   downloadMatchCardPng(input);
-  if (typeof navigator !== "undefined" && navigator.clipboard) {
-    await navigator.clipboard.writeText(text).catch(() => {});
+  if (gameUrl && typeof navigator !== "undefined" && navigator.clipboard) {
+    await navigator.clipboard.writeText(gameUrl).catch(() => {});
   }
   return "downloaded";
 }
