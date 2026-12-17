@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { PlayerProfile } from "@/lib/types";
+import type { MarketSnapshotQuote, PlayerProfile } from "@/lib/types";
 import type { UsMarketStatus } from "@/lib/market-hours";
 
 export type SheetType = "passport" | "leaderboard" | "active" | "settings" | null;
@@ -11,6 +11,7 @@ interface AppContextValue {
   onlineCount: number;
   marketStatus: UsMarketStatus | null;
   activeAsyncCount: number;
+  liveQuotes: Record<string, MarketSnapshotQuote>;
   theme: "light" | "dark";
   soundEnabled: boolean;
   openSheet: SheetType;
@@ -28,6 +29,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [marketStatus, setMarketStatus] = useState<UsMarketStatus | null>(null);
   const [activeAsyncCount, setActiveAsyncCount] = useState<number>(0);
+  const [liveQuotes, setLiveQuotes] = useState<Record<string, MarketSnapshotQuote>>({});
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [openSheet, setOpenSheet] = useState<SheetType>(null);
@@ -51,6 +53,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshQuotes = useCallback(async () => {
+    try {
+      const res = await fetch("/api/market/snapshot", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        quotes?: Record<string, MarketSnapshotQuote>;
+      };
+      if (data.quotes) setLiveQuotes(data.quotes);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -64,15 +79,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
       void refreshSession();
+      void refreshQuotes();
     });
-    const interval = setInterval(() => {
+    const sessionInterval = setInterval(() => {
       void refreshSession();
     }, 25_000);
+    const quoteInterval = setInterval(() => {
+      void refreshQuotes();
+    }, 30_000);
     return () => {
       active = false;
-      clearInterval(interval);
+      clearInterval(sessionInterval);
+      clearInterval(quoteInterval);
     };
-  }, [refreshSession]);
+  }, [refreshSession, refreshQuotes]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -110,6 +130,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onlineCount,
         marketStatus,
         activeAsyncCount,
+        liveQuotes,
         theme,
         soundEnabled,
         openSheet,

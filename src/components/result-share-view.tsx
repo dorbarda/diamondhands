@@ -6,6 +6,7 @@ import { ArrowLeft, Check, Link2, Loader2, Trophy, Zap } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
 import { DualRaceChart } from "@/components/dual-race-chart";
+import { MatchCardShareBar } from "@/components/share-action-bar";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { countryCodeToFlag } from "@/lib/countries";
 import { computeBpsSpread, formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
@@ -274,10 +275,49 @@ export function ResultShareView({
               points={racePoints}
               myLabel={`${result.p1Handle} (${result.p1Symbol} ${result.p1Direction === "up" ? "▲" : "▼"})`}
               oppLabel={`${result.p2Handle} (${result.p2Symbol} ${result.p2Direction === "up" ? "▲" : "▼"})`}
-              timeframeCaption={`${TIMEFRAME_CONFIG[result.timeframe].label.toLowerCase()} · official settled tape`}
+              timeframeCaption={`${TIMEFRAME_CONFIG[result.timeframe].label.toLowerCase()} · ${
+                result.priceSource === "replay"
+                  ? "historical tape"
+                  : result.priceSource === "live_crypto"
+                    ? "crypto 24/7 settled"
+                    : "settled tape"
+              }`}
               theme={theme}
             />
           </div>
+
+          {/* Shareable Matchup Card (WhatsApp, X, Native Share, PNG) */}
+          <MatchCardShareBar
+            showPreview={false}
+            resultUrl={
+              typeof window !== "undefined"
+                ? window.location.href
+                : `/r/${result.id}`
+            }
+            card={{
+              timeframe: result.timeframe,
+              priceSource: result.priceSource,
+              replayTapeLabel: result.replayTapeLabel,
+              myHandle: result.p1Handle,
+              myCountry: result.p1Country,
+              mySymbol: result.p1Symbol,
+              myDirection: result.p1Direction,
+              myReturnPct: result.p1ReturnPct,
+              oppHandle: result.p2Handle,
+              oppCountry: result.p2Country,
+              oppSymbol: result.p2Symbol,
+              oppDirection: result.p2Direction,
+              oppReturnPct: result.p2ReturnPct,
+              outcome:
+                result.winnerSide === "p1"
+                  ? "me"
+                  : result.winnerSide === "p2"
+                    ? "opponent"
+                    : "draw",
+              pointsDelta: result.pointsDelta,
+              streak: 0,
+            }}
+          />
 
           {/* Huge Playable Viral CTA */}
           <div className="mt-5 flex flex-col items-center gap-2 text-center">

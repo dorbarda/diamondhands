@@ -395,6 +395,11 @@ class GameStore {
     const replay = priceSource === "replay" ? pickRandomReplayTape() : null;
     const now = Date.now();
     const meta = TIMEFRAME_CONFIG[params.timeframe];
+    const p1 = this.state.players[params.player1Id];
+    const isFirstDuel = p1 ? p1.wins + p1.losses + p1.draws === 0 : false;
+    const pickWindowMs = isFirstDuel
+      ? Math.max(meta.pickWindowMs, 20_000)
+      : meta.pickWindowMs;
 
     const duel: DuelRecord = {
       id: crypto.randomUUID(),
@@ -429,9 +434,13 @@ class GameStore {
       eloDelta: 0,
       pickDeadlineAt:
         params.status === "picking"
-          ? new Date(now + meta.pickWindowMs).toISOString()
+          ? new Date(now + pickWindowMs).toISOString()
           : null,
       clashDeadlineAt: null,
+      inviteExpiresAt:
+        params.status === "waiting_invite"
+          ? new Date(now + 15 * 60_000).toISOString()
+          : null,
       startedAt: null,
       endsAt: null,
       settledAt: null,
@@ -581,8 +590,18 @@ class GameStore {
     const duel = this.getDuelByInviteCode(code);
     if (!duel) return null;
 
+    if (
+      duel.status === "waiting_invite" &&
+      duel.inviteExpiresAt &&
+      Date.now() >= new Date(duel.inviteExpiresAt).getTime()
+    ) {
+      duel.status = "cancelled";
+      this.scheduleSave();
+      return null;
+    }
+
     if (duel.player1Id === playerId || duel.player2Id === playerId) {
-      return duel;
+      return duel.status === "cancelled" ? null : duel;
     }
     if (duel.status !== "waiting_invite" || duel.player2Id !== null) {
       return null;
@@ -591,7 +610,26 @@ class GameStore {
     duel.player2Id = playerId;
     duel.status = "picking";
     const meta = TIMEFRAME_CONFIG[duel.timeframe];
-    duel.pickDeadlineAt = new Date(Date.now() + (meta.pickWindowMs || 12_000)).toISOString();
+    const p1 = this.state.players[duel.player1Id];
+    const p2 = this.state.players[playerId];
+    const hasNewPlayer =
+      (p1 ? p1.wins + p1.losses + p1.draws === 0 : false) ||
+      (p2 ? p2.wins + p2.losses + p2.draws === 0 : false);
+    const pickWindowMs = hasNewPlayer
+      ? Math.max(meta.pickWindowMs || 12_000, 20_000)
+      : meta.pickWindowMs || 12_000;
+    duel.pickDeadlineAt = new Date(Date.now() + pickWindowMs).toISOString();
+    this.scheduleSave();
+    this.emitter.emit("event", { type: "duel_updated", duelId: duel.id } satisfies DuelEventPayload);
+    return duel;
+  }
+
+  cancelPrivateInvite(duelId: string, playerId: string): DuelRecord | null {
+    const duel = this.state.duels[duelId];
+    if (!duel) return null;
+    if (duel.player1Id !== playerId) return null;
+    if (duel.status !== "waiting_invite") return duel;
+    duel.status = "cancelled";
     this.scheduleSave();
     this.emitter.emit("event", { type: "duel_updated", duelId: duel.id } satisfies DuelEventPayload);
     return duel;
@@ -743,6 +781,17 @@ class GameStore {
 
   async advanceDuelLifecycle(duel: DuelRecord): Promise<DuelRecord> {
     const now = Date.now();
+
+    // 0. Expire unanswered private invites after 15 minutes
+    if (
+      duel.status === "waiting_invite" &&
+      duel.inviteExpiresAt &&
+      now >= new Date(duel.inviteExpiresAt).getTime()
+    ) {
+      duel.status = "cancelled";
+      this.scheduleSave();
+      return duel;
+    }
 
     // 1. Bot paced pick during picking phase
     if (
@@ -1669,6 +1718,7 @@ class GameStore {
       chatMessages: [...(this.chatByDuel.get(duel.id) ?? [])],
       pickDeadlineAt: duel.pickDeadlineAt,
       clashDeadlineAt: duel.clashDeadlineAt,
+      inviteExpiresAt: duel.inviteExpiresAt ?? null,
       startedAt: duel.startedAt,
       endsAt: duel.endsAt,
       settledAt: duel.settledAt,
@@ -1876,8 +1926,14 @@ class GameStore {
   } {
     const today = getUtcDateKey();
     const humans = Object.values(this.state.players).filter((p) => !p.isBot);
+    const rankedHumans = humans.filter(
+      (p) =>
+        p.wins + p.losses + p.draws > 0 ||
+        p.points !== 0 ||
+        Boolean(p.todayPickSymbol)
+    );
 
-    const sortedByPoints = [...humans].sort(
+    const sortedByPoints = [...rankedHumans].sort(
       (a, b) => b.points - a.points || b.elo - a.elo
     );
 
@@ -1910,9 +1966,14 @@ class GameStore {
       .slice(0, 50)
       .map(toEntry);
 
-    const hotStreaks: LeaderboardEntry[] = [...humans]
-      .filter((p) => p.currentStreak > 0)
-      .sort((a, b) => b.currentStreak - a.currentStreak || b.points - a.points)
+    const hotStreaks: LeaderboardEntry[] = [...rankedHumans]
+      .filter((p) => p.currentStreak > 0 || p.bestStreak > 0)
+      .sort(
+        (a, b) =>
+          b.currentStreak - a.currentStreak ||
+          b.bestStreak - a.bestStreak ||
+          b.points - a.points
+      )
       .slice(0, 20)
       .map(toEntry);
 

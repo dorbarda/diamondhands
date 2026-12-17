@@ -17,6 +17,14 @@ export async function GET(request: Request) {
     return jsonWithSession({ error: "Invite not found" }, player, shouldSetCookie, 404);
   }
   const view = await store.getDuelView(duel.id, player.id);
+  if (!view || view.status === "cancelled") {
+    return jsonWithSession(
+      { error: "This challenge link has expired or was cancelled." },
+      player,
+      shouldSetCookie,
+      410
+    );
+  }
   return jsonWithSession({ duel: view }, player, shouldSetCookie);
 }
 

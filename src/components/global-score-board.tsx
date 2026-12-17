@@ -277,7 +277,9 @@ export function GlobalScoreBoard({
                   <th className="py-2 pr-3">Player</th>
                   <th className="py-2 pr-3">Today&apos;s Pick</th>
                   <th className="hidden py-2 pr-3 text-right sm:table-cell">W–L</th>
-                  <th className="py-2 text-right">Score</th>
+                  <th className="py-2 text-right">
+                    {tab === "streaks" ? "Streak" : "Score"}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]">
@@ -360,8 +362,21 @@ export function GlobalScoreBoard({
                       </td>
 
                       <td className="tabular py-2.5 text-right font-bold text-[var(--ink)]">
-                        {row.points >= 0 ? `+${row.points}` : row.points}
-                        <span className="unit-usd">PTS</span>
+                        {tab === "streaks" ? (
+                          <div>
+                            <div className="text-[var(--accent)]">
+                              🔥 {row.currentStreak}
+                            </div>
+                            <div className="text-[0.68rem] font-medium text-[var(--muted)]">
+                              best {row.bestStreak}
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {row.points >= 0 ? `+${row.points}` : row.points}
+                            <span className="unit-usd">PTS</span>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );

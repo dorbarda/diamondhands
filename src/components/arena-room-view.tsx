@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
+import { QuickSocialShareBar } from "@/components/share-action-bar";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { TickerPicker } from "@/components/ticker-picker";
 import {
@@ -31,7 +32,6 @@ import { getPriceSourceBadge } from "@/lib/market-hours";
 import { formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
 import { playSound } from "@/lib/sound";
 import type { ArenaRoomView, Direction, RoomChatMessage } from "@/lib/types";
-import { getUniverseForSource } from "@/lib/universe";
 
 function formatSec(ms: number): string {
   const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -42,7 +42,7 @@ function formatSec(ms: number): string {
 
 export function ArenaRoomViewClient({ slug }: { slug: string }) {
   const router = useRouter();
-  const { player, theme, soundEnabled } = useApp();
+  const { player, theme, soundEnabled, refreshSession } = useApp();
 
   const [room, setRoom] = useState<ArenaRoomView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +57,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
   const [copiedLink, setCopiedLink] = useState(false);
   const [racePoints, setRacePoints] = useState<PartyRacePoint[]>([]);
   const trackedRoundRef = useRef<number>(0);
+  const settledRoundSyncedRef = useRef<number>(0);
 
   // Moderated party chat
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
@@ -122,10 +123,18 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
       setRoom(data.room);
       setMessages(data.room.chatMessages ?? []);
       recordRoomSample(data.room);
+      if (
+        data.room.status === "settled" &&
+        data.room.round > 0 &&
+        settledRoundSyncedRef.current !== data.room.round
+      ) {
+        settledRoundSyncedRef.current = data.room.round;
+        void refreshSession();
+      }
     } catch {
       // retry next tick
     }
-  }, [slug, recordRoomSample]);
+  }, [slug, recordRoomSample, refreshSession]);
 
   // Auto-reconnecting SSE for party events
   useEffect(() => {
@@ -212,9 +221,8 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
 
   const effectiveSymbol = useMemo(() => {
     if (selectedSymbol) return selectedSymbol;
-    if (!room) return null;
-    if (room.myParticipant?.symbol) return room.myParticipant.symbol;
-    return getUniverseForSource(room.priceSource)[0]?.symbol ?? "NVDA";
+    if (room?.myParticipant?.symbol) return room.myParticipant.symbol;
+    return null;
   }, [selectedSymbol, room]);
 
   const colorMap = useMemo(
@@ -459,55 +467,86 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
 
         {/* Private Party Lobby OR Post-Round Controls */}
         {((room.status === "lobby" && !isPublic) || room.status === "settled") && (
-          <div className="tv-card flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
-              <div className="text-sm font-bold text-[var(--ink)]">
-                {room.status === "lobby"
-                  ? `Private Party (${room.participants.length}/${room.maxPlayers} seated)`
-                  : `Round ${room.round} complete! ${room.replayTapeLabel ? `📼 ${room.replayTapeLabel}` : ""}`}
+          <div className="tv-card flex flex-col gap-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-[var(--ink)]">
+                  {room.status === "lobby"
+                    ? `Private Party (${room.participants.length}/${room.maxPlayers} seated)`
+                    : `Round ${room.round} complete! ${room.replayTapeLabel ? `📼 Historical Tape · ${room.replayTapeLabel}` : ""}`}
+                </div>
+                <div className="text-xs text-[var(--muted)]">
+                  {room.status === "settled" && room.participants[0] ? (
+                    <>
+                      🏆{" "}
+                      <strong className="text-[var(--ink)]">
+                        {countryCodeToFlag(room.participants[0].countryCode)}{" "}
+                        {room.participants[0].handle}
+                      </strong>{" "}
+                      won the round (+3 party pts
+                      {room.participants.length >= 2 && !room.participants[0].isBot
+                        ? " · +1 global Vault pt"
+                        : ""}
+                      ).{" "}
+                      {canStartRound ? "Ready for the next round?" : ""}
+                    </>
+                  ) : canStartRound ? (
+                    room.status === "lobby"
+                      ? "Share the party link with up to 4 friends, or launch right now with 1–5 players."
+                      : "Ready for the next round?"
+                  ) : (
+                    `Waiting for ${countryCodeToFlag(room.hostCountry)} ${room.hostHandle} to start the next round...`
+                  )}
+                </div>
               </div>
-              <div className="text-xs text-[var(--muted)]">
-                {canStartRound
-                  ? room.status === "lobby"
-                    ? "Share the party link with up to 4 friends, or launch right now with 1–5 players."
-                    : "Ready for the next round?"
-                  : `Waiting for ${countryCodeToFlag(room.hostCountry)} ${room.hostHandle} to start the next round...`}
-              </div>
-            </div>
-            {canStartRound && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  id="start-room-30s-btn"
-                  disabled={startingRound}
-                  onClick={() => void handleStartRound("30s", false)}
-                  className="btn-coral btn-coral-sm"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  <span>{startingRound ? "Starting..." : "Start 30s Round"}</span>
-                </button>
-                <button
-                  type="button"
-                  id="start-room-1m-btn"
-                  disabled={startingRound}
-                  onClick={() => void handleStartRound("1m", false)}
-                  className="pill-control !h-10 !px-3.5 !text-xs font-bold"
-                >
-                  60s Round
-                </button>
-                {!isPublic && openSeats > 0 && (
+              {canStartRound && (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    id="fill-party-bots-btn"
+                    id="start-room-30s-btn"
                     disabled={startingRound}
-                    onClick={() => void handleStartRound(room.timeframe, true)}
-                    className="pill-control !h-10 !px-3.5 !text-xs font-bold"
-                    title="Fill remaining empty seats to 5 players and start immediately"
+                    onClick={() => void handleStartRound("30s", false)}
+                    className="btn-coral btn-coral-sm"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span>Fill to 5 &amp; Start</span>
+                    <Play className="h-3.5 w-3.5" />
+                    <span>{startingRound ? "Starting..." : "Start 30s Round"}</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    id="start-room-1m-btn"
+                    disabled={startingRound}
+                    onClick={() => void handleStartRound("1m", false)}
+                    className="pill-control !h-10 !px-3.5 !text-xs font-bold"
+                  >
+                    60s Round
+                  </button>
+                  {!isPublic && openSeats > 0 && (
+                    <button
+                      type="button"
+                      id="fill-party-bots-btn"
+                      disabled={startingRound}
+                      onClick={() => void handleStartRound(room.timeframe, true)}
+                      className="pill-control !h-10 !px-3.5 !text-xs font-bold"
+                      title="Fill remaining empty seats to 5 players with bots and start immediately"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>Fill to 5 &amp; Start</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {room.status === "lobby" && !isPublic && typeof window !== "undefined" && (
+              <div className="border-t border-[var(--line)] pt-3">
+                <QuickSocialShareBar
+                  idPrefix="party-invite"
+                  title={room.title}
+                  text={`Join my DiamondHands Party Duel (${room.participants.length}/${room.maxPlayers} seated)! Pick a stock and race 5-way:`}
+                  url={window.location.href}
+                  showTelegram
+                  compact
+                />
               </div>
             )}
           </div>
@@ -549,8 +588,8 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                   submitting={submittingPick}
                   confirmLabel={
                     effectiveSymbol
-                      ? `Lock $${effectiveSymbol} ${direction === "up" ? "▲ LONG" : "▼ SHORT"}`
-                      : "Select a ticker"
+                      ? `Lock $${effectiveSymbol} ${direction === "up" ? "Long ▲" : "Short ▼"}`
+                      : "Tap a ticker above to lock in"
                   }
                 />
               </>
@@ -565,7 +604,11 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
             participants={room.participants}
             myPlayerId={player?.id}
             colorMap={colorMap}
-            timeframeCaption={`${TIMEFRAME_CONFIG[room.timeframe].label.toLowerCase()} · ${badge.label.toLowerCase()}`}
+            timeframeCaption={`${TIMEFRAME_CONFIG[room.timeframe].label.toLowerCase()} · ${
+              room.priceSource === "replay"
+                ? "historical tape"
+                : badge.label.toLowerCase()
+            }`}
             theme={theme}
           />
         )}
@@ -574,12 +617,12 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Live Party Standings */}
           <section className="tv-card p-5 lg:col-span-7">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="section-heading m-0">
                 <span>Party Standings</span>
               </h2>
               <span className="text-xs text-[var(--muted)]">
-                Top 3 earn +3 / +2 / +1 pts
+                Top 3: +3 / +2 / +1 party pts · 1st: +1 Vault pt
               </span>
             </div>
 
@@ -625,6 +668,14 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                             {p.isHost && !isPublic && (
                               <span className="rounded bg-[rgba(var(--ink-rgb),0.08)] px-1.5 py-0.5 text-[10px] font-bold">
                                 HOST
+                              </span>
+                            )}
+                            {p.isBot && (
+                              <span
+                                className="rounded bg-[rgba(var(--ink-rgb),0.07)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--muted)]"
+                                title="AI bot seat filler"
+                              >
+                                BOT
                               </span>
                             )}
                             {isMe && (

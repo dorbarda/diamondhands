@@ -120,6 +120,6 @@ export function getPriceSourceBadge(source: PriceSource): {
     case "live_crypto":
       return { label: "CRYPTO 24/7 LIVE", shortLabel: "24/7", tone: "crypto" };
     case "replay":
-      return { label: "MARKET REPLAY TAPE", shortLabel: "TAPE", tone: "replay" };
+      return { label: "HISTORICAL TAPE", shortLabel: "HIST TAPE", tone: "replay" };
   }
 }

@@ -15,8 +15,8 @@ export async function generateMetadata({
   const host = duel ? store.getPlayer(duel.player1Id) : null;
   const tfLabel = duel ? TIMEFRAME_CONFIG[duel.timeframe].label : "30s Blitz";
   const title = host
-    ? `${host.handle} challenged you to a ${tfLabel} duel!`
-    : "You've been challenged to a DiamondHands duel!";
+    ? `${host.handle} challenged you to a ${tfLabel} DiamondHands duel`
+    : "You've been challenged to a DiamondHands duel";
   const subtitle =
     "Pick a stock or crypto, call UP ▲ or DOWN ▼, and race live on the chart. Zero sign-up.";
   const ogUrl = `/api/og?title=${encodeURIComponent(title)}&subtitle=${encodeURIComponent(subtitle)}&tag=${encodeURIComponent(`PRIVATE ${tfLabel.toUpperCase()}`)}`;

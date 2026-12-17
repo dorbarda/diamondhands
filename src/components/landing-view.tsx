@@ -30,7 +30,6 @@ import type {
   Direction,
   LeaderboardEntry,
   MarketMode,
-  MarketSnapshotQuote,
   RecentDuelItem,
   Timeframe,
   TopPickConsensusItem,
@@ -75,6 +74,7 @@ export function LandingView() {
     marketStatus,
     soundEnabled,
     activeAsyncCount,
+    liveQuotes,
     setOpenSheet,
     refreshSession,
   } = useApp();
@@ -90,7 +90,6 @@ export function LandingView() {
   const [countryStandings, setCountryStandings] = useState<CountryStanding[]>([]);
   const [fadingLeader, setFadingLeader] = useState(false);
   const [daily, setDaily] = useState<DailyDuelState | null>(null);
-  const [liveQuotes, setLiveQuotes] = useState<Record<string, MarketSnapshotQuote>>({});
 
   // Private Duel & Party Duel modal state
   const [creatingInvite, setCreatingInvite] = useState(false);
@@ -99,7 +98,7 @@ export function LandingView() {
 
   // Async 1h/1d Pick Modal state
   const [asyncModalOpen, setAsyncModalOpen] = useState(false);
-  const [asyncSymbol, setAsyncSymbol] = useState<string | null>("BTC");
+  const [asyncSymbol, setAsyncSymbol] = useState<string | null>(null);
   const [asyncDirection, setAsyncDirection] = useState<Direction>("up");
   const [asyncSubmitting, setAsyncSubmitting] = useState(false);
 
@@ -155,19 +154,7 @@ export function LandingView() {
       })
       .catch(() => {});
 
-    const fetchSnapshot = () => {
-      fetch("/api/market/snapshot", { cache: "no-store" })
-        .then((r) => r.json())
-        .then((d: { quotes?: Record<string, MarketSnapshotQuote> }) => {
-          if (d.quotes) setLiveQuotes(d.quotes);
-        })
-        .catch(() => {});
-    };
-    fetchSnapshot();
-    const snapTimer = setInterval(fetchSnapshot, 30_000);
-
     return () => {
-      clearInterval(snapTimer);
       cleanupSearch();
     };
   }, [cleanupSearch, refreshBoard]);
@@ -464,9 +451,9 @@ export function LandingView() {
       <Navbar />
 
       <main className="mx-auto flex w-full max-w-[920px] flex-1 flex-col px-4 pb-14 pt-7 sm:px-5 sm:pt-10">
-        {/* Centered Hero + Instant Duel Console */}
+        {/* Centered Hero + Instant Duel Console (instant first paint — no opacity-0 delay) */}
         <section className="mx-auto flex w-full max-w-[540px] flex-col items-center text-center">
-          <div className="animate-rise inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-[0.74rem] font-medium text-[var(--muted)]">
+          <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-[0.74rem] font-medium text-[var(--muted)]">
             <span
               className="inline-block h-2 w-2 rounded-full"
               style={{ background: marketOpen ? "var(--up)" : "var(--accent)" }}
@@ -474,19 +461,33 @@ export function LandingView() {
             <span className="font-semibold text-[var(--ink)]">{statusLabel}</span>
           </div>
 
-          <h1 className="hero-title animate-rise delay-1 m-0 mt-4">
+          <h1 className="hero-title m-0 mt-4">
             Pick a stock.{" "}
             <span className="hero-accent-word">Hold your nerve.</span>
           </h1>
 
-          <p className="animate-rise delay-2 mt-3.5 max-w-[46ch] text-[0.95rem] leading-[1.6] text-[var(--muted)]">
-            One tap pairs you with a rival worldwide. Pick a ticker, call{" "}
-            <strong className="font-semibold text-[var(--up)]">UP ▲</strong> or{" "}
-            <strong className="font-semibold text-[var(--down)]">DOWN ▼</strong>, and race live on the chart. Zero sign-up.
+          <p className="mt-3 max-w-[46ch] text-[0.95rem] leading-[1.55] text-[var(--muted)]">
+            1v1 stock &amp; crypto duels against rivals worldwide. Call{" "}
+            <strong className="font-semibold text-[var(--up)]">Long ▲</strong> or{" "}
+            <strong className="font-semibold text-[var(--down)]">Short ▼</strong>, and race on the chart. Zero sign-up.
           </p>
 
+          <div className="mt-2.5 inline-flex flex-wrap items-center justify-center gap-2 text-[0.74rem] font-semibold text-[var(--muted)]">
+            <span className="rounded-md bg-[rgba(var(--ink-rgb),0.05)] px-2 py-0.5 text-[var(--ink)]">
+              1. Pick ticker
+            </span>
+            <span>·</span>
+            <span className="rounded-md bg-[rgba(var(--ink-rgb),0.05)] px-2 py-0.5 text-[var(--ink)]">
+              2. Reveal
+            </span>
+            <span>·</span>
+            <span className="rounded-md bg-[rgba(var(--ink-rgb),0.05)] px-2 py-0.5 text-[var(--ink)]">
+              3. Race 30s
+            </span>
+          </div>
+
           {/* Compact Duel Launch Card — Just Timeframe + 1-Tap CTA */}
-          <div className="tv-card animate-rise delay-3 mt-6 flex w-full flex-col items-center gap-3.5 p-4 sm:p-5">
+          <div className="tv-card mt-5 flex w-full flex-col items-center gap-3.5 p-4 sm:p-5">
             <div
               className="segment-bar w-full justify-between"
               role="group"
@@ -1069,8 +1070,8 @@ export function LandingView() {
               submitting={asyncSubmitting}
               confirmLabel={
                 asyncSymbol
-                  ? `Lock ${asyncSymbol} ${asyncDirection === "up" ? "▲" : "▼"} for ${timeframe}`
-                  : "Select a ticker"
+                  ? `Lock $${asyncSymbol} ${asyncDirection === "up" ? "Long ▲" : "Short ▼"} (${timeframe})`
+                  : "Tap a ticker above to lock in"
               }
             />
           </div>

@@ -22,8 +22,13 @@ export async function generateMetadata({
 
   const p1Arrow = result.p1Direction === "up" ? "▲" : "▼";
   const p2Arrow = result.p2Direction === "up" ? "▲" : "▼";
-  const title = `${countryCodeToFlag(result.p1Country)} ${result.p1Symbol} ${p1Arrow} ${formatReturnPct(result.p1ReturnPct)} vs ${countryCodeToFlag(result.p2Country)} ${result.p2Symbol} ${p2Arrow} ${formatReturnPct(result.p2ReturnPct)} — DiamondHands`;
-  const description = `Settled ${result.timeframe} duel on DiamondHands. Think you can beat this call? Play a live 30s duel with zero sign-up.`;
+  const title =
+    result.winnerSide === "p1"
+      ? `${result.p1Handle} beat ${result.p2Handle} with $${result.p1Symbol} ${p1Arrow} ${formatReturnPct(result.p1ReturnPct)} on DiamondHands`
+      : result.winnerSide === "p2"
+        ? `${result.p2Handle} beat ${result.p1Handle} with $${result.p2Symbol} ${p2Arrow} ${formatReturnPct(result.p2ReturnPct)} on DiamondHands`
+        : `${countryCodeToFlag(result.p1Country)} ${result.p1Handle} tied ${countryCodeToFlag(result.p2Country)} ${result.p2Handle} ($${result.p1Symbol} vs $${result.p2Symbol}) on DiamondHands`;
+  const description = `Settled ${result.timeframe} duel (${result.p1Handle} $${result.p1Symbol} ${formatReturnPct(result.p1ReturnPct)} vs ${result.p2Handle} $${result.p2Symbol} ${formatReturnPct(result.p2ReturnPct)}). Think you can beat this call? Play a 30s duel with zero sign-up.`;
   const ogUrl = `/api/og?duelId=${encodeURIComponent(id)}`;
 
   return {

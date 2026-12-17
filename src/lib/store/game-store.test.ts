@@ -223,5 +223,31 @@ describe("game-store end-to-end multiplayer flows", () => {
     const pubStarted = await store.startRoomRound(pub1!.slug, pA.id, "30s", true);
     expect(pubStarted?.participants.length).toBe(5);
     expect(pubStarted?.status).toBe("picking");
+    expect(pubStarted?.participants.filter((p) => p.isBot).length).toBe(3);
+  });
+
+  it("sets 15m invite expiry, supports cancelling private invites, gives first-time players a 20s pick window, and hides 0W-0L empty guests from leaderboard", async () => {
+    const store = getGameStore();
+    const freshGuest = store.getOrCreatePlayer(null, "IL");
+
+    // Fresh 0W-0L guest with 0 pts and no daily pick should NOT clutter Global Leaderboard
+    const board = store.getLeaderboard();
+    expect(board.topPlayers.some((p) => p.id === freshGuest.id)).toBe(false);
+
+    // Private invite sets 15-minute expiry and can be cancelled by host
+    const invite = store.createPrivateInvite(freshGuest.id, "30s", "replay");
+    expect(invite.inviteExpiresAt).toBeTruthy();
+    const cancelled = store.cancelPrivateInvite(invite.id, freshGuest.id);
+    expect(cancelled?.status).toBe("cancelled");
+    const joiner = store.getOrCreatePlayer(null, "US");
+    expect(store.joinPrivateInvite(invite.inviteCode!, joiner.id)).toBeNull();
+
+    // First-time player receives a calmer 20s pick window on their very first duel
+    const q = store.joinQueue(freshGuest.id, "30s", "replay");
+    const fb = store.fallbackToGhostOrBot(q.queueId, freshGuest.id);
+    const duelView = await store.getDuelView(fb!.duelId, freshGuest.id);
+    const pickMsRemaining =
+      new Date(duelView!.pickDeadlineAt!).getTime() - Date.now();
+    expect(pickMsRemaining).toBeGreaterThan(15_000);
   });
 });

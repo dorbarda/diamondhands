@@ -46,11 +46,21 @@ export async function GET(request: Request) {
       const p1Path = buildSparkPath(result.sparkline, "p1", chartW, chartH, minVal, maxVal);
       const p2Path = buildSparkPath(result.sparkline, "p2", chartW, chartH, minVal, maxVal);
 
-      const tagText = `${result.timeframe.toUpperCase()} DUEL · ${spread} BPS SPREAD`;
+      const modeText =
+        result.priceSource === "replay"
+          ? `${result.timeframe.toUpperCase()} HISTORICAL TAPE`
+          : result.priceSource === "live_crypto"
+            ? `${result.timeframe.toUpperCase()} CRYPTO 24/7`
+            : `${result.timeframe.toUpperCase()} LIVE DUEL`;
+      const tagText = `${modeText} · ${spread} BPS SPREAD`;
+      const outcomeText =
+        result.winnerSide === "draw"
+          ? "DRAW · 0 PTS"
+          : `${p1Won ? result.p1Handle : result.p2Handle} WON +${result.pointsDelta} PT${result.pointsDelta > 1 ? "S" : ""}`;
       const p1HeaderText = `${p1Flag} ${result.p1Handle}${p1Won ? " 🏆" : ""}`;
       const p2HeaderText = `${p2Won ? "🏆 " : ""}${result.p2Handle} ${p2Flag}`;
-      const p1PickText = `${result.p1Symbol} ${p1Arrow}`;
-      const p2PickText = `${result.p2Symbol} ${p2Arrow}`;
+      const p1PickText = `$${result.p1Symbol} ${p1Arrow}`;
+      const p2PickText = `$${result.p2Symbol} ${p2Arrow}`;
       const p1RetText = formatReturnPct(result.p1ReturnPct);
       const p2RetText = formatReturnPct(result.p2ReturnPct);
 
@@ -244,11 +254,15 @@ export async function GET(request: Request) {
                 justifyContent: "space-between",
                 fontSize: "22px",
                 color: "#68655e",
-                fontWeight: 600,
+                fontWeight: 700,
               }}
             >
-              <div>Think you can beat this call? 30s live duels · Zero sign-up.</div>
-              <div style={{ color: "#ff5a2f", fontWeight: 800 }}>Beat This Pick →</div>
+              <div style={{ display: "flex", color: "#0f8a52", fontWeight: 800 }}>
+                {outcomeText}
+              </div>
+              <div style={{ display: "flex", color: "#ff5a2f", fontWeight: 800 }}>
+                Beat This Pick on DiamondHands →
+              </div>
             </div>
           </div>
         ),
@@ -261,7 +275,7 @@ export async function GET(request: Request) {
   const subtitle =
     searchParams.get("subtitle") ||
     "1v1 stock & crypto picking duels against rivals worldwide. 30s, 1m, 1h, or 1d.";
-  const tag = searchParams.get("tag") || "LIVE MARKET DUEL";
+  const tag = searchParams.get("tag") || "1V1 MARKET DUEL";
 
   return new ImageResponse(
     (

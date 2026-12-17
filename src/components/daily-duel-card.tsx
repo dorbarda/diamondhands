@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Calendar, Check, ChevronRight, Clock, Share2, X } from "lucide-react";
+import { Calendar, ChevronRight, Clock, X } from "lucide-react";
+import { QuickSocialShareBar } from "@/components/share-action-bar";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { TickerPicker } from "@/components/ticker-picker";
 import { formatReturnPct } from "@/lib/scoring";
+import { formatDailySpoilerFreeShareText } from "@/lib/share";
 import type { DailyDayCell, DailyDuelState, Direction } from "@/lib/types";
 import { formatNumericPrice, getAsset } from "@/lib/universe";
 
@@ -34,10 +36,9 @@ function cellToEmoji(cell: DailyDayCell, isTodayBeating: boolean | null): string
 export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [pickAssetType, setPickAssetType] = useState<"stocks" | "crypto">("stocks");
-  const [symbol, setSymbol] = useState<string | null>("NVDA");
+  const [symbol, setSymbol] = useState<string | null>(null);
   const [direction, setDirection] = useState<Direction>("up");
   const [submitting, setSubmitting] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState<number>(0);
 
   useEffect(() => {
@@ -78,26 +79,17 @@ export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
     .map((c) => cellToEmoji(c, daily.myPick ? daily.myPick.beatingBenchmark : null))
     .join("");
 
-  const shareDaily = async () => {
-    if (!daily.myPick) return;
-    const arrow = daily.myPick.direction === "up" ? "▲" : "▼";
-    const status = daily.myPick.beatingBenchmark
-      ? `✅ Beating ${daily.benchmarkSymbol} by +${daily.myPick.spreadBps} bps`
-      : `⏳ Tracking vs ${daily.benchmarkSymbol} (${daily.myPick.spreadBps} bps)`;
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const text = [
-      `DiamondHands 💎 Daily Duel (${daily.dateKey})`,
-      emojiGrid ? `${emojiGrid}  🔥 ${daily.dailyStreak}-day streak` : `🔥 ${daily.dailyStreak}-day streak`,
-      `My Pick: $${daily.myPick.symbol} ${arrow} ${formatReturnPct(daily.myPick.returnPct)}  vs  $${daily.benchmarkSymbol} ${formatReturnPct(daily.benchmarkReturnPct)}`,
-      status,
-      origin ? `Play Daily Duel → ${origin}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    await navigator.clipboard.writeText(text).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const spoilerFreeText = daily.myPick
+    ? formatDailySpoilerFreeShareText({
+        dateKey: daily.dateKey,
+        emojiGrid,
+        dailyStreak: daily.dailyStreak,
+        beatingBenchmark: daily.myPick.beatingBenchmark,
+        spreadBps: daily.myPick.spreadBps,
+        benchmarkSymbol: daily.benchmarkSymbol,
+      })
+    : "";
 
   const pickAsset = daily.myPick ? getAsset(daily.myPick.symbol) : null;
   const countdownText = nowMs > 0 ? formatTimeUntil(daily.nextSettleAt, nowMs) : "";
@@ -135,7 +127,7 @@ export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
               <strong className="font-semibold text-[var(--ink)]">
                 S&amp;P 500 ({formatReturnPct(daily.benchmarkReturnPct)})
               </strong>
-              . {daily.totalParticipants.toLocaleString()} players locked in today (+2 pts if you beat SPY).
+              . {daily.totalParticipants.toLocaleString()} players locked in today (+1 pt check-in · +2 pts bonus if you beat SPY).
             </p>
 
             {/* Wordle-style 7-Day Streak Grid */}
@@ -184,33 +176,31 @@ export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
             <button
               type="button"
               id="open-daily-pick-btn"
-              onClick={() => setModalOpen(true)}
+              onClick={() => {
+                setSymbol(null);
+                setModalOpen(true);
+              }}
               className="btn-coral btn-coral-sm shrink-0"
             >
               Lock Today&apos;s Pick (+1 pt)
             </button>
           ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <QuickSocialShareBar
+                idPrefix="daily-share"
+                title={`DiamondHands Daily Duel (${daily.dateKey})`}
+                text={spoilerFreeText}
+                url={origin}
+                compact
+              />
               <button
                 type="button"
-                id="share-daily-btn"
-                onClick={shareDaily}
-                className="pill-control !h-9 !text-xs"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-[var(--up)]" /> Copied Grid
-                  </>
-                ) : (
-                  <>
-                    <Share2 className="h-3.5 w-3.5" /> Share Daily
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setModalOpen(true)}
-                className="pill-control !h-9 !text-xs"
+                onClick={() => {
+                  setSymbol(daily.myPick?.symbol ?? null);
+                  setDirection(daily.myPick?.direction ?? "up");
+                  setModalOpen(true);
+                }}
+                className="pill-control !h-8 !px-3 !text-xs"
               >
                 Switch Pick
               </button>
@@ -303,7 +293,7 @@ export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
                 type="button"
                 onClick={() => {
                   setPickAssetType("stocks");
-                  setSymbol("NVDA");
+                  setSymbol(null);
                 }}
                 className={`pill-control !h-8 !px-3.5 !text-xs ${
                   pickAssetType === "stocks" ? "pill-control-active" : ""
@@ -315,7 +305,7 @@ export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
                 type="button"
                 onClick={() => {
                   setPickAssetType("crypto");
-                  setSymbol("BTC");
+                  setSymbol(null);
                 }}
                 className={`pill-control !h-8 !px-3.5 !text-xs ${
                   pickAssetType === "crypto" ? "pill-control-active" : ""
@@ -335,8 +325,8 @@ export function DailyDuelCard({ daily, onDailyUpdated }: DailyDuelCardProps) {
               submitting={submitting}
               confirmLabel={
                 symbol
-                  ? `Lock Daily Pick: ${symbol} ${direction === "up" ? "▲ LONG" : "▼ SHORT"}`
-                  : "Select a ticker"
+                  ? `Lock $${symbol} ${direction === "up" ? "Long ▲" : "Short ▼"}`
+                  : "Tap a ticker above to lock in"
               }
             />
           </div>

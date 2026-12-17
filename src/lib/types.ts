@@ -140,6 +140,7 @@ export interface DuelRecord {
   eloDelta: number;
   pickDeadlineAt: string | null;
   clashDeadlineAt: string | null;
+  inviteExpiresAt?: string | null;
   startedAt: string | null;
   endsAt: string | null;
   settledAt: string | null;
@@ -195,6 +196,7 @@ export interface DuelView {
   chatMessages: ChatMessage[];
   pickDeadlineAt: string | null;
   clashDeadlineAt: string | null;
+  inviteExpiresAt?: string | null;
   startedAt: string | null;
   endsAt: string | null;
   settledAt: string | null;

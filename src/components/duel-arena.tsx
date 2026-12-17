@@ -4,20 +4,20 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation";
 import {
   Check,
+  Clock,
   Copy,
-  Download,
   Flame,
-  Link2,
   Loader2,
   RotateCcw,
-  Share2,
   SkipForward,
   Swords,
   WifiOff,
+  XCircle,
 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
 import { DualRaceChart, type RacePoint } from "@/components/dual-race-chart";
+import { MatchCardShareBar, QuickSocialShareBar } from "@/components/share-action-bar";
 import { TickerPicker } from "@/components/ticker-picker";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { RivalChatBox } from "@/components/rival-chat-box";
@@ -30,14 +30,9 @@ import {
   formatReturnPct,
   TIMEFRAME_CONFIG,
 } from "@/lib/scoring";
-import { formatShareText, renderMatchCardDataUrl } from "@/lib/share";
 import { playSound } from "@/lib/sound";
 import type { ChatMessage, Direction, DuelView, ReactionEvent } from "@/lib/types";
-import {
-  formatNumericPrice,
-  getAsset,
-  getUniverseForSource,
-} from "@/lib/universe";
+import { formatNumericPrice, getAsset } from "@/lib/universe";
 
 const REACTIONS = ["🔥", "🚀", "💀", "😅", "👏"];
 
@@ -88,9 +83,8 @@ export function DuelArena({ duelId }: { duelId: string }) {
   // Reactions, Chat & UI actions
   const [floating, setFloating] = useState<FloatingEmoji[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [copiedRecap, setCopiedRecap] = useState(false);
-  const [copiedResultLink, setCopiedResultLink] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [cancellingInvite, setCancellingInvite] = useState(false);
   const [findingNext, setFindingNext] = useState(false);
   const [rematching, setRematching] = useState(false);
 
@@ -230,9 +224,8 @@ export function DuelArena({ duelId }: { duelId: string }) {
 
   const effectiveSymbol = useMemo(() => {
     if (selectedSymbol) return selectedSymbol;
-    if (!duel) return null;
-    if (duel.myPick.symbol) return duel.myPick.symbol;
-    return getUniverseForSource(duel.priceSource)[0]?.symbol ?? null;
+    if (duel?.myPick.symbol) return duel.myPick.symbol;
+    return null;
   }, [selectedSymbol, duel]);
 
   // Smooth 150ms local clock synced with server time
@@ -470,10 +463,16 @@ export function DuelArena({ duelId }: { duelId: string }) {
     }
     return {
       timeframe: duel.timeframe,
+      priceSource: duel.priceSource,
+      replayTapeLabel: duel.replayTapeLabel,
+      myHandle: duel.me?.handle || "You",
       myCountry: duel.me?.countryCode ?? "US",
       mySymbol: duel.myPick.symbol,
       myDirection: duel.myPick.direction ?? ("up" as Direction),
       myReturnPct: duel.myPick.returnPct ?? 0,
+      myPoints: duel.me?.points,
+      myElo: duel.me?.elo,
+      oppHandle: duel.opponent?.handle || "Rival",
       oppCountry: duel.opponent?.countryCode ?? "US",
       oppSymbol: duel.opponentPick.symbol,
       oppDirection: duel.opponentPick.direction ?? ("up" as Direction),
@@ -484,43 +483,25 @@ export function DuelArena({ duelId }: { duelId: string }) {
     };
   }, [duel]);
 
-  const handleCopyRecap = async () => {
-    if (!sharePayload || !duel) return;
-    const resultUrl =
-      typeof window !== "undefined" ? `${window.location.origin}/r/${duel.id}` : undefined;
-    const text = formatShareText({
-      ...sharePayload,
-      inviteUrl: resultUrl,
-    });
-    await navigator.clipboard.writeText(text).catch(() => {});
-    setCopiedRecap(true);
-    setTimeout(() => setCopiedRecap(false), 2000);
-  };
-
-  const handleCopyResultLink = async () => {
-    if (!duel) return;
-    const url = `${window.location.origin}/r/${duel.id}`;
-    await navigator.clipboard.writeText(url).catch(() => {});
-    setCopiedResultLink(true);
-    setTimeout(() => setCopiedResultLink(false), 2000);
-  };
-
-  const handleDownloadCard = () => {
-    if (!sharePayload) return;
-    const dataUrl = renderMatchCardDataUrl(sharePayload);
-    if (!dataUrl) return;
-    const a = document.createElement("a");
-    a.href = dataUrl;
-    a.download = `diamondhands-${sharePayload.mySymbol}-vs-${sharePayload.oppSymbol}.png`;
-    a.click();
-  };
-
   const copyPrivateLink = async () => {
     if (!duel?.inviteCode) return;
     const url = `${window.location.origin}/d/${duel.inviteCode}`;
     await navigator.clipboard.writeText(url).catch(() => {});
     setCopiedInvite(true);
     setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
+  const handleCancelInvite = async () => {
+    if (!duel || cancellingInvite) return;
+    setCancellingInvite(true);
+    try {
+      await fetch(`/api/duels/${encodeURIComponent(duel.id)}/cancel`, {
+        method: "POST",
+      }).catch(() => {});
+      router.push("/");
+    } finally {
+      setCancellingInvite(false);
+    }
   };
 
   if (error) {
@@ -562,6 +543,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
   const endMs = duel.endsAt ? new Date(duel.endsAt).getTime() : 0;
   const pickDeadlineMs = duel.pickDeadlineAt ? new Date(duel.pickDeadlineAt).getTime() : 0;
   const clashDeadlineMs = duel.clashDeadlineAt ? new Date(duel.clashDeadlineAt).getTime() : 0;
+  const inviteExpiresMs = duel.inviteExpiresAt ? new Date(duel.inviteExpiresAt).getTime() : 0;
 
   const isRevealPhase = duel.status === "live" && startMs > nowMs;
   const remainingLiveMs = duel.status === "live" && !isRevealPhase ? endMs - nowMs : 0;
@@ -587,7 +569,18 @@ export function DuelArena({ duelId }: { duelId: string }) {
             ? formatCountdown(endMs - nowMs)
             : duel.status === "settled"
               ? "FINAL BELL"
-              : "WAITING";
+              : duel.status === "cancelled"
+                ? "CANCELLED"
+                : "WAITING";
+
+  const inviteUrl =
+    duel.inviteCode && typeof window !== "undefined"
+      ? `${window.location.origin}/d/${duel.inviteCode}`
+      : duel.inviteCode
+        ? `/d/${duel.inviteCode}`
+        : "";
+  const resultUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/r/${duel.id}` : `/r/${duel.id}`;
 
   return (
     <div className="relative z-10 flex min-h-dvh flex-col">
@@ -601,7 +594,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
             className="flex items-center justify-center gap-2 rounded-xl border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.14)] px-3 py-1.5 text-xs font-bold text-[var(--ink)]"
           >
             <WifiOff className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Reconnecting to live tape...</span>
+            <span>Reconnecting to duel feed...</span>
           </div>
         )}
 
@@ -655,22 +648,85 @@ export function DuelArena({ duelId }: { duelId: string }) {
           </div>
         </div>
 
+        {/* STAGE 0B: Cancelled or Expired Invite */}
+        {duel.status === "cancelled" && (
+          <div className="paper-card animate-rise flex flex-1 flex-col items-center justify-center p-7 text-center">
+            <XCircle className="h-9 w-9 text-[var(--muted)]" />
+            <h1 className="mt-3 text-xl font-extrabold">Private duel cancelled or expired</h1>
+            <p className="mt-1.5 max-w-[38ch] text-sm text-[var(--muted)]">
+              This invite link is no longer active. Jump back to the floor to start a new duel!
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="btn-coral mt-5"
+            >
+              Back to Floor
+            </button>
+          </div>
+        )}
+
         {/* STAGE 0: Waiting for Friend Invite */}
         {duel.status === "waiting_invite" && (
-          <div className="paper-card-dashed animate-rise flex flex-1 flex-col items-center justify-center p-7 text-center">
-            <Swords className="h-9 w-9 text-[var(--ink)]" />
+          <div
+            id="private-invite-waiting-card"
+            className="paper-card-dashed animate-rise flex flex-1 flex-col items-center justify-center p-6 text-center sm:p-8"
+          >
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 border-[var(--accent-edge)] bg-[var(--accent)] text-[var(--accent-ink)]">
+              <Swords className="h-6 w-6" />
+            </div>
             <h1 className="mt-3 text-xl font-extrabold">Waiting for your friend...</h1>
-            <p className="mt-1.5 max-w-[38ch] text-sm text-[var(--muted)]">
-              Share this link. The moment they click Accept, the 12-second blind pick starts!
+            <p className="mt-1.5 max-w-[42ch] text-sm text-[var(--muted)]">
+              Send this challenge link. The moment they tap <strong>Accept</strong>, the blind pick begins!
             </p>
+
+            {inviteExpiresMs > 0 && (
+              <div
+                id="invite-expiry-pill"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-xs font-semibold text-[var(--muted)]"
+              >
+                <Clock className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span className="tabular">
+                  Invite expires in {formatCountdown(inviteExpiresMs - nowMs)}
+                </span>
+              </div>
+            )}
+
             {duel.inviteCode && (
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <code className="font-mono-ticker rounded-xl bg-[rgba(var(--ink-rgb),0.07)] px-4 py-2.5 text-sm font-bold">
-                  {typeof window !== "undefined" ? `${window.location.origin}/d/${duel.inviteCode}` : `/d/${duel.inviteCode}`}
-                </code>
-                <button type="button" onClick={copyPrivateLink} className="btn-coral btn-coral-sm">
-                  {copiedInvite ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  <span>{copiedInvite ? "Copied!" : "Copy Link"}</span>
+              <div className="mt-5 flex w-full max-w-[460px] flex-col items-center gap-3.5">
+                <div className="flex w-full flex-wrap items-center justify-center gap-2">
+                  <code className="font-mono-ticker max-w-full truncate rounded-xl border border-[var(--line)] bg-[var(--card)] px-3.5 py-2.5 text-xs font-bold sm:text-sm">
+                    {inviteUrl}
+                  </code>
+                  <button
+                    type="button"
+                    id="copy-private-invite-btn"
+                    onClick={copyPrivateLink}
+                    className="btn-coral btn-coral-sm"
+                  >
+                    {copiedInvite ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    <span>{copiedInvite ? "Copied!" : "Copy Link"}</span>
+                  </button>
+                </div>
+
+                {/* 1-Tap Social Invite Buttons: WhatsApp, X, Telegram, Native Share */}
+                <QuickSocialShareBar
+                  idPrefix="invite"
+                  title="DiamondHands Private Duel"
+                  text={`${duel.me?.handle || "I"} challenged you to a ${TIMEFRAME_CONFIG[duel.timeframe].label} DiamondHands stock duel! Pick a ticker and race me:`}
+                  url={inviteUrl}
+                  showTelegram
+                />
+
+                <button
+                  type="button"
+                  id="cancel-invite-btn"
+                  disabled={cancellingInvite}
+                  onClick={handleCancelInvite}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-[var(--muted)] transition hover:bg-[rgba(var(--ink-rgb),0.06)] hover:text-[var(--down)]"
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>{cancellingInvite ? "Cancelling..." : "Cancel Private Duel"}</span>
                 </button>
               </div>
             )}
@@ -745,8 +801,8 @@ export function DuelArena({ duelId }: { duelId: string }) {
                 submitting={submittingPick}
                 confirmLabel={
                   effectiveSymbol
-                    ? `Lock $${effectiveSymbol} ${direction === "up" ? "▲ LONG" : "▼ SHORT"}`
-                    : "Select a ticker"
+                    ? `Lock $${effectiveSymbol} ${direction === "up" ? "Long ▲" : "Short ▼"}`
+                    : "Tap a ticker above to lock in"
                 }
               />
             )}
@@ -762,7 +818,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
             <div className="grid w-full max-w-[480px] grid-cols-[1fr_auto_1fr] items-center gap-3">
               <div className="flex flex-col items-center rounded-2xl border-2 border-[var(--accent-edge)] bg-[var(--bg)] p-4">
                 <div className="text-xs font-bold text-[var(--muted)]">
-                  {countryCodeToFlag(duel.me?.countryCode)} YOU
+                  {countryCodeToFlag(duel.me?.countryCode)} {duel.me?.handle || "YOU"}
                 </div>
                 {duel.myPick.symbol && (
                   <TickerAvatar symbol={duel.myPick.symbol} size={42} className="mt-2" />
@@ -786,7 +842,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
 
               <div className="flex flex-col items-center rounded-2xl border border-[var(--line)] bg-[var(--bg)] p-4">
                 <div className="text-xs font-bold text-[var(--muted)]">
-                  {countryCodeToFlag(duel.opponent?.countryCode)} RIVAL
+                  {countryCodeToFlag(duel.opponent?.countryCode)} {duel.opponent?.handle || "RIVAL"}
                 </div>
                 {duel.opponentPick.symbol && (
                   <TickerAvatar symbol={duel.opponentPick.symbol} size={42} className="mt-2" />
@@ -873,6 +929,15 @@ export function DuelArena({ duelId }: { duelId: string }) {
                             ? `-${duel.eloDelta} Elo`
                             : "Elo unchanged"}
                       </span>
+                      {duel.me && (
+                        <>
+                          <span>·</span>
+                          <span className="tabular font-semibold text-[var(--ink)]">
+                            Vault: {duel.me.points >= 0 ? "+" : ""}
+                            {duel.me.points} pts
+                          </span>
+                        </>
+                      )}
                       {duel.opponentKind && (
                         <>
                           <span>·</span>
@@ -888,60 +953,23 @@ export function DuelArena({ duelId }: { duelId: string }) {
                       {duel.replayTapeLabel && (
                         <>
                           <span>·</span>
-                          <span>📼 {duel.replayTapeLabel}</span>
+                          <span>📼 Historical Tape · {duel.replayTapeLabel}</span>
                         </>
                       )}
                     </div>
                   </div>
-
-                  {/* Quick Share Buttons */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      id="copy-recap-btn"
-                      onClick={handleCopyRecap}
-                      className="pill-control !h-9 !rounded-xl !px-3 !text-xs"
-                    >
-                      {copiedRecap ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-[var(--up)]" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Share2 className="h-3.5 w-3.5" /> Share Recap
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      id="copy-result-link-btn"
-                      onClick={handleCopyResultLink}
-                      className="pill-control !h-9 !rounded-xl !px-3 !text-xs"
-                      title="Copy Playable Result Link"
-                    >
-                      {copiedResultLink ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-[var(--up)]" /> Link Copied
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="h-3.5 w-3.5" /> Link
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      id="download-card-btn"
-                      onClick={handleDownloadCard}
-                      className="pill-control !h-9 !rounded-xl !px-3 !text-xs"
-                      title="Download PNG Match Card"
-                    >
-                      <Download className="h-3.5 w-3.5" /> PNG
-                    </button>
-                  </div>
                 </div>
 
-                {/* Country World Cup Impact Banner */}
+                {/* Upgraded Shareable Matchup Card Image + 1-Tap WhatsApp / X / Share / PNG */}
+                {sharePayload && (
+                  <MatchCardShareBar
+                    card={sharePayload}
+                    resultUrl={resultUrl}
+                    showPreview
+                  />
+                )}
+
+                {/* Country World Cup Impact Banner (clarifies duel pt earned vs nation total) */}
                 {duel.countryImpact && (
                   <div
                     id="country-impact-banner"
@@ -951,7 +979,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                       🌍{" "}
                       {duel.countryImpact.rank === 1 ? (
                         <>
-                          Your win keeps{" "}
+                          Your +{duel.pointsDelta} pt win keeps{" "}
                           <strong>
                             {countryCodeToFlag(duel.countryImpact.countryCode)}{" "}
                             {getCountryInfo(duel.countryImpact.countryCode).name}
@@ -960,7 +988,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                         </>
                       ) : (
                         <>
-                          Your win boosted{" "}
+                          Your +{duel.pointsDelta} pt win boosted{" "}
                           <strong>
                             {countryCodeToFlag(duel.countryImpact.countryCode)}{" "}
                             {getCountryInfo(duel.countryImpact.countryCode).name}
@@ -979,7 +1007,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                       )}
                     </span>
                     <span className="tabular font-bold text-[var(--accent)]">
-                      +{duel.countryImpact.points} pts
+                      Nation Total: {duel.countryImpact.points} pts
                     </span>
                   </div>
                 )}
@@ -1112,7 +1140,7 @@ export function DuelArena({ duelId }: { duelId: string }) {
                   {bpsSpread > 0
                     ? `LEADING BY +${bpsSpread} bps`
                     : bpsSpread < 0
-                      ? `TRAILING BY ${bpsSpread} bps`
+                      ? `TRAILING BY ${Math.abs(bpsSpread)} bps`
                       : "DEAD EVEN (0 bps)"}
                 </span>
                 <span className="tabular text-[var(--down)]">
@@ -1146,7 +1174,11 @@ export function DuelArena({ duelId }: { duelId: string }) {
               }
               myLabel={`YOU (${duel.myPick.symbol} ${duel.myPick.direction === "up" ? "▲" : "▼"})`}
               oppLabel={`RIVAL (${duel.opponentPick.symbol} ${duel.opponentPick.direction === "up" ? "▲" : "▼"})`}
-              timeframeCaption={`${TIMEFRAME_CONFIG[duel.timeframe].label.toLowerCase()} · ${badge.label.toLowerCase()}`}
+              timeframeCaption={`${TIMEFRAME_CONFIG[duel.timeframe].label.toLowerCase()} · ${
+                duel.priceSource === "replay"
+                  ? "historical tape (date revealed at bell)"
+                  : badge.label.toLowerCase()
+              }`}
               theme={theme}
             />
 
