@@ -21,9 +21,14 @@ import { Navbar } from "@/components/navbar";
 import { useApp } from "@/components/app-provider";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { TickerPicker } from "@/components/ticker-picker";
+import {
+  buildPartyColorMap,
+  PartyRaceChart,
+  type PartyRacePoint,
+} from "@/components/party-race-chart";
 import { countryCodeToFlag } from "@/lib/countries";
 import { getPriceSourceBadge } from "@/lib/market-hours";
-import { formatReturnPct } from "@/lib/scoring";
+import { formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
 import { playSound } from "@/lib/sound";
 import type { ArenaRoomView, Direction, RoomChatMessage } from "@/lib/types";
 import { getUniverseForSource } from "@/lib/universe";
@@ -37,7 +42,7 @@ function formatSec(ms: number): string {
 
 export function ArenaRoomViewClient({ slug }: { slug: string }) {
   const router = useRouter();
-  const { player, soundEnabled } = useApp();
+  const { player, theme, soundEnabled } = useApp();
 
   const [room, setRoom] = useState<ArenaRoomView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +55,8 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
   const [submittingPick, setSubmittingPick] = useState(false);
   const [startingRound, setStartingRound] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [racePoints, setRacePoints] = useState<PartyRacePoint[]>([]);
+  const trackedRoundRef = useRef<number>(0);
 
   // Moderated party chat
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
@@ -62,6 +69,41 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
     setMessages((prev) =>
       prev.some((m) => m.id === msg.id) ? prev : [...prev.slice(-79), msg]
     );
+  }, []);
+
+  const recordRoomSample = useCallback((nextRoom: ArenaRoomView) => {
+    if (nextRoom.round !== trackedRoundRef.current) {
+      trackedRoundRef.current = nextRoom.round;
+      setRacePoints([]);
+    }
+    if (nextRoom.status !== "live" && nextRoom.status !== "settled") return;
+
+    const startMs = nextRoom.startedAt ? new Date(nextRoom.startedAt).getTime() : 0;
+    const endMs = nextRoom.endsAt ? new Date(nextRoom.endsAt).getTime() : 0;
+    const serverMs = new Date(nextRoom.serverNow).getTime();
+    const duration = Math.max(1000, endMs - startMs);
+    const progress =
+      nextRoom.status === "settled"
+        ? 1
+        : Math.max(0, Math.min(1, (serverMs - startMs) / duration));
+
+    const values: Record<string, number> = {};
+    for (const p of nextRoom.participants) {
+      if (p.symbol) {
+        values[p.playerId] = p.returnPct ?? 0;
+      }
+    }
+
+    setRacePoints((prev) => {
+      if (nextRoom.status === "settled" && prev.length > 0 && prev[prev.length - 1].t >= 0.999) {
+        return prev;
+      }
+      const zeroValues = Object.fromEntries(
+        Object.keys(values).map((id) => [id, 0])
+      );
+      const base = prev.length === 0 ? [{ t: 0, values: zeroValues }] : prev;
+      return [...base.slice(-140), { t: progress, values }];
+    });
   }, []);
 
   const fetchRoom = useCallback(async () => {
@@ -79,10 +121,11 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
       setClockOffsetMs(serverTime - Date.now());
       setRoom(data.room);
       setMessages(data.room.chatMessages ?? []);
+      recordRoomSample(data.room);
     } catch {
       // retry next tick
     }
-  }, [slug]);
+  }, [slug, recordRoomSample]);
 
   // Auto-reconnecting SSE for party events
   useEffect(() => {
@@ -146,7 +189,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
     return () => clearInterval(id);
   }, [clockOffsetMs]);
 
-  // Poll during public lobby auto-start, picking, and live rounds
+  // Poll during public lobby auto-start, picking, and live rounds (650ms silky ticks when live!)
   useEffect(() => {
     if (!room) return;
     const needsPoll =
@@ -154,9 +197,10 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
       room.status === "picking" ||
       room.status === "live";
     if (needsPoll) {
+      const intervalMs = room.status === "live" ? 650 : 900;
       const id = setInterval(() => {
         void fetchRoom();
-      }, 900);
+      }, intervalMs);
       return () => clearInterval(id);
     }
   }, [room, fetchRoom]);
@@ -173,6 +217,11 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
     return getUniverseForSource(room.priceSource)[0]?.symbol ?? "NVDA";
   }, [selectedSymbol, room]);
 
+  const colorMap = useMemo(
+    () => buildPartyColorMap(room?.participants ?? [], player?.id, theme),
+    [room?.participants, player?.id, theme]
+  );
+
   const handleStartRound = async (tf: "30s" | "1m", fillBots = false) => {
     if (startingRound) return;
     setStartingRound(true);
@@ -186,6 +235,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
       if (data.room) {
         playSound("match", soundEnabled);
         setRoom(data.room);
+        recordRoomSample(data.room);
       }
     } finally {
       setStartingRound(false);
@@ -209,6 +259,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
       if (data.room) {
         playSound("lock", soundEnabled);
         setRoom(data.room);
+        recordRoomSample(data.room);
       }
     } finally {
       setSubmittingPick(false);
@@ -507,6 +558,18 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
           </div>
         )}
 
+        {/* Live Multi-Player Line Chart (visible during live race and settled photo-finish) */}
+        {(room.status === "live" || room.status === "settled") && (
+          <PartyRaceChart
+            points={racePoints}
+            participants={room.participants}
+            myPlayerId={player?.id}
+            colorMap={colorMap}
+            timeframeCaption={`${TIMEFRAME_CONFIG[room.timeframe].label.toLowerCase()} · ${badge.label.toLowerCase()}`}
+            theme={theme}
+          />
+        )}
+
         {/* 2-Column Live Party Leaderboard + Moderated Party Chat */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Live Party Standings */}
@@ -535,6 +598,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                   {room.participants.map((p, idx) => {
                     const isMe = player?.id === p.playerId;
                     const ret = p.returnPct;
+                    const lineColor = colorMap[p.playerId];
                     return (
                       <tr
                         key={p.playerId}
@@ -549,6 +613,13 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                         </td>
                         <td className="py-2.5 pr-3 font-semibold">
                           <div className="flex items-center gap-1.5">
+                            {(room.status === "live" || room.status === "settled") && lineColor && (
+                              <span
+                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ background: lineColor }}
+                                aria-hidden="true"
+                              />
+                            )}
                             <span>{countryCodeToFlag(p.countryCode)}</span>
                             <span className="truncate">{p.handle}</span>
                             {p.isHost && !isPublic && (
