@@ -110,8 +110,8 @@ export function TickerPicker({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               priceSource === "live_crypto"
-                ? "Search Bitcoin, SOL, DOGE..."
-                : "Search NVIDIA, Tesla, Apple..."
+                ? `Search ${universe.length} crypto (BTC, SOL, TAO, WIF...)`
+                : `Search ${universe.length} stocks & ETFs (NVDA, LLY, JPM, GLD...)`
             }
             className="h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] pl-9 pr-3 text-sm font-medium text-[var(--ink)] outline-none focus:border-[var(--accent-edge)]"
           />

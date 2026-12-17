@@ -22,7 +22,14 @@ export interface TickerAsset {
   name: string;
   kind: AssetKind;
   exchange: "NASDAQ" | "NYSE" | "CRYPTO";
-  category: "AI & Chips" | "Big Tech" | "High Beta" | "ETF" | "Crypto";
+  category:
+    | "AI & Chips"
+    | "Big Tech"
+    | "High Beta"
+    | "Finance & Consumer"
+    | "Health & Energy"
+    | "ETF"
+    | "Crypto";
   yahooSymbol: string;
   binanceSymbol?: string;
   coinbasePair?: string;

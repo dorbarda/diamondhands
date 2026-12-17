@@ -1764,8 +1764,11 @@ class GameStore {
     const mine = Object.values(this.state.duels)
       .filter(
         (d) =>
-          (d.timeframe === "1h" || d.timeframe === "1d") &&
-          (d.player1Id === playerId || d.player2Id === playerId)
+          (d.player1Id === playerId || d.player2Id === playerId) &&
+          (d.timeframe === "1h" ||
+            d.timeframe === "1d" ||
+            d.status === "live" ||
+            d.status === "picking")
       )
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, 20);

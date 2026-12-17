@@ -19,6 +19,7 @@ import { TickerAvatar } from "@/components/ticker-avatar";
 import { MiniSparkline } from "@/components/mini-sparkline";
 import { DailyDuelCard } from "@/components/daily-duel-card";
 import { GlobalScoreBoard } from "@/components/global-score-board";
+import { ActiveContestsStrip } from "@/components/active-contests-strip";
 import { countryCodeToFlag } from "@/lib/countries";
 import { resolvePriceSource } from "@/lib/market-hours";
 import { computeBpsSpread, formatReturnPct, TIMEFRAME_CONFIG } from "@/lib/scoring";
@@ -48,11 +49,35 @@ const TIMEFRAMES: { id: Timeframe; label: string; pts: string }[] = [
   { id: "1d", label: "1d", pts: "+3" },
 ];
 
-const FEATURED_SYMBOLS = ["NVDA", "TSLA", "BTC", "PLTR", "SOL", "AAPL", "MSTR", "ETH"];
+const FEATURED_SYMBOLS = [
+  "NVDA",
+  "TSLA",
+  "BTC",
+  "PLTR",
+  "SOL",
+  "AAPL",
+  "MSTR",
+  "ETH",
+  "META",
+  "AMZN",
+  "COIN",
+  "LLY",
+  "AVGO",
+  "XRP",
+  "RKLB",
+  "GLD",
+];
 
 export function LandingView() {
   const router = useRouter();
-  const { player, marketStatus, soundEnabled, refreshSession } = useApp();
+  const {
+    player,
+    marketStatus,
+    soundEnabled,
+    activeAsyncCount,
+    setOpenSheet,
+    refreshSession,
+  } = useApp();
 
   const [timeframe, setTimeframe] = useState<Timeframe>("30s");
   const [asyncMarketMode, setAsyncMarketMode] = useState<MarketMode>("auto");
@@ -528,18 +553,24 @@ export function LandingView() {
           </div>
         </section>
 
+        {/* SECTION 0: Parallel Active Live Contests (visible immediately above Featured tickers whenever you have live contests) */}
+        <ActiveContestsStrip
+          onOpenHistory={() => setOpenSheet("active")}
+          refreshTrigger={activeAsyncCount}
+        />
+
         {/* SECTION 1: Featured Tickers Horizontal Strip (TradingView Featured IPOs style) */}
         <section
           aria-label="Featured tickers"
-          className="animate-rise delay-4 relative mt-10 w-full"
+          className="animate-rise delay-4 relative mt-8 w-full"
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="section-heading m-0">
               <span>Featured tickers</span>
               <ChevronRight className="h-4 w-4 text-[var(--muted)]" strokeWidth={2.5} />
             </h2>
             <span className="text-xs font-medium text-[var(--muted)]">
-              Tap any ticker to jump into a duel
+              {HOT_UNIVERSE.length} stocks, ETFs &amp; crypto · tap any to duel
             </span>
           </div>
 
