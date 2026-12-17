@@ -3,11 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Check,
   ChevronRight,
-  Copy,
+  Globe,
   Link2,
   Loader2,
+  Lock,
   Users,
   X,
   Zap,
@@ -89,15 +89,13 @@ export function LandingView() {
   const [top10Consensus, setTop10Consensus] = useState<TopPickConsensusItem[]>([]);
   const [countryStandings, setCountryStandings] = useState<CountryStanding[]>([]);
   const [fadingLeader, setFadingLeader] = useState(false);
-  const [creatingRoom, setCreatingRoom] = useState(false);
   const [daily, setDaily] = useState<DailyDuelState | null>(null);
   const [liveQuotes, setLiveQuotes] = useState<Record<string, MarketSnapshotQuote>>({});
 
-  // Friend Invite state
-  const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [inviteDuelId, setInviteDuelId] = useState<string | null>(null);
-  const [inviteCopied, setInviteCopied] = useState(false);
+  // Private Duel & Party Duel modal state
   const [creatingInvite, setCreatingInvite] = useState(false);
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [launchingPartyMode, setLaunchingPartyMode] = useState<"public" | "private" | null>(null);
 
   // Async 1h/1d Pick Modal state
   const [asyncModalOpen, setAsyncModalOpen] = useState(false);
@@ -334,7 +332,8 @@ export function LandingView() {
     }
   };
 
-  const handleCreateInvite = async () => {
+  const handlePrivateDuel = async () => {
+    if (creatingInvite || searching) return;
     setCreatingInvite(true);
     try {
       const res = await fetch("/api/duels/invite", {
@@ -347,24 +346,15 @@ export function LandingView() {
       });
       const data = (await res.json()) as { duelId?: string; inviteCode?: string };
       if (data.inviteCode && data.duelId) {
-        setInviteCode(data.inviteCode);
-        setInviteDuelId(data.duelId);
         const url = `${window.location.origin}/d/${data.inviteCode}`;
         await navigator.clipboard.writeText(url).catch(() => {});
-        setInviteCopied(true);
-        setTimeout(() => setInviteCopied(false), 2400);
+        playSound("match", soundEnabled);
+        router.push(`/duel/${data.duelId}`);
+        return;
       }
     } finally {
       setCreatingInvite(false);
     }
-  };
-
-  const copyInviteAgain = async () => {
-    if (!inviteCode) return;
-    const url = `${window.location.origin}/d/${inviteCode}`;
-    await navigator.clipboard.writeText(url).catch(() => {});
-    setInviteCopied(true);
-    setTimeout(() => setInviteCopied(false), 2000);
   };
 
   const handleFadeLeader = async () => {
@@ -382,25 +372,31 @@ export function LandingView() {
     }
   };
 
-  const handleHostArenaRoom = async () => {
-    if (creatingRoom) return;
-    setCreatingRoom(true);
+  const handleLaunchParty = async (mode: "public" | "private") => {
+    if (launchingPartyMode) return;
+    setLaunchingPartyMode(mode);
     try {
       const res = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          mode,
           timeframe: timeframe === "1m" ? "1m" : "30s",
         }),
       });
       const data = (await res.json()) as { room?: { slug: string } };
       if (data.room?.slug) {
+        if (mode === "private") {
+          const url = `${window.location.origin}/room/${data.room.slug}`;
+          await navigator.clipboard.writeText(url).catch(() => {});
+        }
+        setPartyModalOpen(false);
         playSound("match", soundEnabled);
         router.push(`/room/${data.room.slug}`);
         return;
       }
     } finally {
-      setCreatingRoom(false);
+      setLaunchingPartyMode(null);
     }
   };
 
@@ -529,8 +525,8 @@ export function LandingView() {
                   <Zap className="h-5 w-5" strokeWidth={2.4} />
                   <span>
                     {timeframe === "1h" || timeframe === "1d"
-                      ? `Pick & Start ${timeframe} Contest`
-                      : "Enter a Duel"}
+                      ? `Quick ${timeframe} Duel`
+                      : "Quick Duel"}
                   </span>
                 </button>
               ) : (
@@ -549,6 +545,35 @@ export function LandingView() {
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* Secondary Duel Modes: Private Duel (1v1 link) & Party Duel (Public 5p or Private 1–5p) */}
+            <div className="grid w-full grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                id="private-duel-btn"
+                disabled={searching || creatingInvite}
+                onClick={handlePrivateDuel}
+                className="pill-control !h-11 !w-full !rounded-xl !px-3 text-[0.86rem] font-bold"
+              >
+                {creatingInvite ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                ) : (
+                  <Link2 className="h-4 w-4 text-[var(--accent)]" />
+                )}
+                <span>{creatingInvite ? "Creating..." : "Private Duel"}</span>
+              </button>
+
+              <button
+                type="button"
+                id="party-duel-btn"
+                disabled={searching}
+                onClick={() => setPartyModalOpen(true)}
+                className="pill-control !h-11 !w-full !rounded-xl !px-3 text-[0.86rem] font-bold"
+              >
+                <Users className="h-4 w-4 text-[var(--accent)]" />
+                <span>Party Duel</span>
+              </button>
             </div>
           </div>
         </section>
@@ -895,78 +920,6 @@ export function LandingView() {
                 })}
               </div>
             </div>
-
-            {/* Bottom Actions: Private 1v1 Ticket + Creator Arena Room */}
-            <div className="mt-4 flex flex-col gap-3 border-t border-[var(--line)] pt-4">
-              {!inviteCode ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[0.82rem] font-semibold text-[var(--ink)]">
-                      Private 1v1 Ticket
-                    </div>
-                    <div className="text-[0.74rem] text-[var(--muted)]">
-                      Send a direct duel link to any friend.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    id="create-invite-btn"
-                    disabled={creatingInvite}
-                    onClick={handleCreateInvite}
-                    className="inline-flex items-center gap-1.5 text-[0.84rem] font-semibold text-[var(--accent)] transition hover:opacity-80"
-                  >
-                    <Link2 className="h-4 w-4" />
-                    <span>{creatingInvite ? "Creating..." : "Create invite link ›"}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={copyInviteAgain}
-                    className="font-mono-ticker inline-flex h-9 items-center gap-1.5 rounded-lg bg-[rgba(var(--ink-rgb),0.06)] px-3 text-xs font-bold text-[var(--ink)]"
-                  >
-                    <span>/d/{inviteCode}</span>
-                    {inviteCopied ? (
-                      <Check className="h-3.5 w-3.5 text-[var(--up)]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
-                    )}
-                  </button>
-                  {inviteDuelId && (
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/duel/${inviteDuelId}`)}
-                      className="btn-coral btn-coral-sm !min-h-[36px] !px-3.5 !text-xs"
-                    >
-                      Enter Lobby
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Live Creator / Group Arena Room (up to 500 concurrent players) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
-                <div>
-                  <div className="text-[0.82rem] font-semibold text-[var(--ink)]">
-                    Live Arena Room
-                  </div>
-                  <div className="text-[0.74rem] text-[var(--muted)]">
-                    Host a live battle for friends, group chats, or streams.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  id="host-arena-room-btn"
-                  disabled={creatingRoom}
-                  onClick={handleHostArenaRoom}
-                  className="pill-control !h-8 !px-3 !text-xs"
-                >
-                  <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>{creatingRoom ? "Opening..." : "Host Room"}</span>
-                </button>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -979,6 +932,99 @@ export function LandingView() {
       <footer className="border-t border-[rgba(var(--ink-rgb),0.08)] px-5 py-4 text-center text-[0.74rem] text-[var(--muted)]">
         DiamondHands · call the tape, hold your nerve, collect every flag.
       </footer>
+
+      {/* Party Duel Mode Picker Modal: Public (5 players) vs Private (1–5 players) */}
+      {partyModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(17,17,16,0.52)] p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
+          onClick={() => !launchingPartyMode && setPartyModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose Party Duel mode"
+            className="animate-sheet w-full max-w-[460px] rounded-t-[20px] border border-[var(--line)] bg-[var(--card)] p-5 text-[var(--ink)] shadow-2xl sm:rounded-[16px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="font-display m-0 text-base font-bold">
+                  Party Duel ({timeframe === "1m" ? "60s" : "30s"})
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  Battle up to 5 traders at once — Top 3 earn podium points.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPartyModalOpen(false)}
+                className="icon-circle !h-8 !w-8"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <button
+                type="button"
+                id="party-public-btn"
+                disabled={Boolean(launchingPartyMode)}
+                onClick={() => void handleLaunchParty("public")}
+                className="btn-coral flex w-full items-center justify-between !px-5 text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <Globe className="h-5 w-5 shrink-0" />
+                  <div>
+                    <div className="text-[0.94rem] font-bold leading-tight">
+                      {launchingPartyMode === "public"
+                        ? "Finding 5 players..."
+                        : "Public Party · 5 Players"}
+                    </div>
+                    <div className="text-[0.74rem] font-medium opacity-90">
+                      Auto-match with 4 rivals worldwide right now
+                    </div>
+                  </div>
+                </div>
+                {launchingPartyMode === "public" ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                id="party-private-btn"
+                disabled={Boolean(launchingPartyMode)}
+                onClick={() => void handleLaunchParty("private")}
+                className="tv-card flex w-full items-center justify-between p-4 text-left transition hover:border-[var(--accent-edge)]"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[rgba(var(--accent-rgb),0.12)] text-[var(--accent)]">
+                    <Lock className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="text-[0.92rem] font-bold leading-tight text-[var(--ink)]">
+                      {launchingPartyMode === "private"
+                        ? "Creating private party..."
+                        : "Private Party · 1–5 Players"}
+                    </div>
+                    <div className="mt-0.5 text-[0.74rem] text-[var(--muted)]">
+                      Invite friends with a shareable link &amp; start anytime
+                    </div>
+                  </div>
+                </div>
+                {launchingPartyMode === "private" ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 1h / 1d Async Duel Picker Modal */}
       {asyncModalOpen && (

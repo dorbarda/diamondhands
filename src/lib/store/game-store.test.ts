@@ -208,5 +208,20 @@ describe("game-store end-to-end multiplayer flows", () => {
     expect(chatOk.ok).toBe(true);
     const chatBlocked = store.addRoomChat(room!.slug, guest.id, "free crypto at t.me/abc");
     expect(chatBlocked.ok).toBe(false);
+
+    // 5. Public 5-Player Party matchmaking & auto-fill to 5 seats
+    const pA = store.getOrCreatePlayer(null, "US");
+    const pB = store.getOrCreatePlayer(null, "GB");
+    const pub1 = await store.joinOrCreatePublicParty(pA.id, "30s");
+    expect(pub1?.visibility).toBe("public");
+    expect(pub1?.maxPlayers).toBe(5);
+    const pub2 = await store.joinOrCreatePublicParty(pB.id, "30s");
+    expect(pub2?.slug).toBe(pub1?.slug);
+    expect(pub2?.participants.length).toBe(2);
+
+    // Starting public party fills remaining 3 seats to 5 players total
+    const pubStarted = await store.startRoomRound(pub1!.slug, pA.id, "30s", true);
+    expect(pubStarted?.participants.length).toBe(5);
+    expect(pubStarted?.status).toBe("picking");
   });
 });

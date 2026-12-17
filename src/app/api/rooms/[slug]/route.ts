@@ -37,6 +37,7 @@ export async function POST(
   const body = (await request.json().catch(() => ({}))) as {
     action?: "join" | "start" | "pick" | "chat";
     timeframe?: "30s" | "1m";
+    fillBots?: boolean;
     symbol?: string;
     direction?: Direction;
     text?: string;
@@ -44,9 +45,9 @@ export async function POST(
 
   if (body.action === "start") {
     const tf = body.timeframe === "1m" ? "1m" : "30s";
-    const room = await store.startRoomRound(slug, player.id, tf);
+    const room = await store.startRoomRound(slug, player.id, tf, Boolean(body.fillBots));
     if (!room) {
-      return jsonWithSession({ error: "Only the room host can start rounds" }, player, shouldSetCookie, 403);
+      return jsonWithSession({ error: "Unable to start party round" }, player, shouldSetCookie, 403);
     }
     return jsonWithSession({ room }, player, shouldSetCookie);
   }

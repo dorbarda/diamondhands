@@ -6,6 +6,7 @@ import type {
   ArenaRoomParticipant,
   ArenaRoomStatus,
   ArenaRoomView,
+  ArenaRoomVisibility,
   ChatMessage,
   CountryRankImpact,
   CountryStanding,
@@ -73,6 +74,8 @@ interface QueueTicket {
 interface ArenaRoomRecord {
   slug: string;
   title: string;
+  visibility: ArenaRoomVisibility;
+  maxPlayers: number;
   hostId: string;
   status: ArenaRoomStatus;
   round: number;
@@ -80,6 +83,7 @@ interface ArenaRoomRecord {
   priceSource: PriceSource;
   replayTapeId: string | null;
   replaySeed: number | null;
+  autoStartAt: string | null;
   pickDeadlineAt: string | null;
   startedAt: string | null;
   endsAt: string | null;
@@ -1972,7 +1976,12 @@ class GameStore {
     return slug;
   }
 
-  createRoom(hostId: string, rawTitle?: string, timeframe: "30s" | "1m" = "30s"): ArenaRoomView | null {
+  createRoom(
+    hostId: string,
+    rawTitle?: string,
+    timeframe: "30s" | "1m" = "30s",
+    options?: { visibility?: ArenaRoomVisibility; maxPlayers?: number }
+  ): ArenaRoomView | null {
     const host = this.state.players[hostId];
     if (!host) return null;
 
@@ -1984,17 +1993,25 @@ class GameStore {
       }
     }
 
+    const visibility: ArenaRoomVisibility = options?.visibility ?? "private";
+    const maxPlayers = Math.max(2, Math.min(5, options?.maxPlayers ?? 5));
     const slug = this.randomRoomSlug();
-    const title = (rawTitle || `${host.handle}'s Arena`)
-      .replace(/[\u0000-\u001F\u007F]/g, " ")
-      .trim()
-      .slice(0, 42) || `${host.handle}'s Arena`;
+    const defaultTitle =
+      visibility === "public" ? "Public 5-Player Party" : `${host.handle}'s Party`;
+    const title =
+      (rawTitle || defaultTitle)
+        .replace(/[\u0000-\u001F\u007F]/g, " ")
+        .trim()
+        .slice(0, 42) || defaultTitle;
     const priceSource = resolvePriceSource("auto", timeframe);
-    const nowIso = new Date().toISOString();
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
 
     const room: ArenaRoomRecord = {
       slug,
       title,
+      visibility,
+      maxPlayers,
       hostId: host.id,
       status: "lobby",
       round: 0,
@@ -2002,6 +2019,7 @@ class GameStore {
       priceSource,
       replayTapeId: null,
       replaySeed: null,
+      autoStartAt: visibility === "public" ? new Date(now + 3_500).toISOString() : null,
       pickDeadlineAt: null,
       startedAt: null,
       endsAt: null,
@@ -2018,6 +2036,7 @@ class GameStore {
           locked: false,
           roomPoints: 0,
           isHost: true,
+          isBot: false,
         },
       },
       chatMessages: [],
@@ -2029,6 +2048,99 @@ class GameStore {
     return this.buildRoomView(room, host.id);
   }
 
+  /**
+   * Public Party Matchmaking (5 players): joins an open public party with <5 players,
+   * or creates a new public 5-player party that auto-fills remaining seats after 3.5s.
+   */
+  async joinOrCreatePublicParty(
+    playerId: string,
+    timeframe: "30s" | "1m" = "30s"
+  ): Promise<ArenaRoomView | null> {
+    const player = this.state.players[playerId];
+    if (!player) return null;
+
+    // Look for an open public lobby with the same timeframe and open seat
+    const openPublic = Array.from(this.rooms.values()).find(
+      (r) =>
+        r.visibility === "public" &&
+        r.status === "lobby" &&
+        r.timeframe === timeframe &&
+        Object.keys(r.participants).length < r.maxPlayers &&
+        !r.participants[playerId]
+    );
+
+    if (openPublic) {
+      this.joinRoom(openPublic.slug, playerId);
+      // If the 5th real player just filled the party, kick off Round 1 immediately!
+      if (Object.keys(openPublic.participants).length >= openPublic.maxPlayers) {
+        await this.beginRoomPickingRound(openPublic, openPublic.timeframe);
+      }
+      return this.buildRoomView(openPublic, playerId);
+    }
+
+    return this.createRoom(playerId, "Public 5-Player Party", timeframe, {
+      visibility: "public",
+      maxPlayers: 5,
+    });
+  }
+
+  private fillRoomToMaxWithBots(room: ArenaRoomRecord) {
+    const usedHandles = new Set(Object.values(room.participants).map((p) => p.handle));
+    const hostCountry = this.state.players[room.hostId]?.countryCode ?? "US";
+
+    while (Object.keys(room.participants).length < room.maxPlayers) {
+      let persona = pickRandomBotPersona(hostCountry);
+      let tries = 0;
+      while (usedHandles.has(persona.handle) && tries < 8) {
+        persona = pickRandomBotPersona();
+        tries += 1;
+      }
+      usedHandles.add(persona.handle);
+      const botId = `party-bot-${crypto.randomUUID().slice(0, 8)}`;
+      room.participants[botId] = {
+        playerId: botId,
+        handle: persona.handle,
+        countryCode: persona.countryCode,
+        symbol: null,
+        direction: null,
+        entryPrice: null,
+        currentPrice: null,
+        returnPct: null,
+        locked: false,
+        roomPoints: 0,
+        isHost: false,
+        isBot: true,
+      };
+    }
+  }
+
+  private lockBotPicksInRoom(room: ArenaRoomRecord) {
+    const taken = new Set<string>();
+    for (const p of Object.values(room.participants)) {
+      if (p.symbol && p.direction) {
+        taken.add(`${p.symbol}:${p.direction}`);
+      }
+    }
+    const universe = getUniverseForSource(room.priceSource);
+    for (const p of Object.values(room.participants)) {
+      if (!p.isBot || p.locked) continue;
+      let choice = pickBotChoice(room.priceSource);
+      let tries = 0;
+      while (taken.has(`${choice.symbol}:${choice.direction}`) && tries < 10) {
+        const rand = universe[Math.floor(Math.random() * universe.length)];
+        choice = {
+          symbol: rand?.symbol ?? choice.symbol,
+          direction: Math.random() < 0.65 ? "up" : "down",
+        };
+        tries += 1;
+      }
+      taken.add(`${choice.symbol}:${choice.direction}`);
+      p.symbol = choice.symbol;
+      p.direction = choice.direction;
+      p.locked = true;
+    }
+  }
+
   joinRoom(slug: string, playerId: string): ArenaRoomView | null {
     const room = this.rooms.get(slug.toLowerCase());
     if (!room) return null;
@@ -2036,7 +2148,8 @@ class GameStore {
     if (!player) return null;
 
     if (!room.participants[player.id]) {
-      if (Object.keys(room.participants).length >= 500) {
+      // Allow replacing a bot in a public lobby if a human arrives, else enforce maxPlayers (5)
+      if (Object.keys(room.participants).length >= room.maxPlayers) {
         return this.buildRoomView(room, player.id);
       }
       room.participants[player.id] = {
@@ -2051,6 +2164,7 @@ class GameStore {
         locked: false,
         roomPoints: 0,
         isHost: room.hostId === player.id,
+        isBot: false,
       };
       room.updatedAt = new Date().toISOString();
       this.emitter.emit("event", {
@@ -2065,15 +2179,10 @@ class GameStore {
     return this.buildRoomView(room, player.id);
   }
 
-  async startRoomRound(
-    slug: string,
-    requesterId: string,
-    timeframe: "30s" | "1m" = "30s"
-  ): Promise<ArenaRoomView | null> {
-    const room = this.rooms.get(slug.toLowerCase());
-    if (!room) return null;
-    if (room.hostId !== requesterId) return null;
-
+  private async beginRoomPickingRound(
+    room: ArenaRoomRecord,
+    timeframe: "30s" | "1m"
+  ) {
     const priceSource = resolvePriceSource("auto", timeframe);
     const tape = priceSource === "replay" ? pickRandomReplayTape() : null;
     const now = Date.now();
@@ -2084,6 +2193,7 @@ class GameStore {
     room.replayTapeId = tape?.tapeId ?? null;
     room.replaySeed = tape?.seed ?? null;
     room.status = "picking";
+    room.autoStartAt = null;
     room.pickDeadlineAt = new Date(now + 12_000).toISOString();
     room.startedAt = null;
     room.endsAt = null;
@@ -2102,7 +2212,25 @@ class GameStore {
       type: "room_updated",
       roomSlug: room.slug,
     } satisfies DuelEventPayload);
+  }
 
+  async startRoomRound(
+    slug: string,
+    requesterId: string,
+    timeframe: "30s" | "1m" = "30s",
+    fillBots = false
+  ): Promise<ArenaRoomView | null> {
+    const room = this.rooms.get(slug.toLowerCase());
+    if (!room) return null;
+    // In private parties only the host starts rounds; in public parties any seated participant can start the next round
+    if (room.visibility === "private" && room.hostId !== requesterId) return null;
+    if (room.visibility === "public" && !room.participants[requesterId]) return null;
+
+    if (fillBots || room.visibility === "public") {
+      this.fillRoomToMaxWithBots(room);
+    }
+
+    await this.beginRoomPickingRound(room, timeframe);
     return this.buildRoomView(room, requesterId);
   }
 
@@ -2131,9 +2259,11 @@ class GameStore {
     participant.locked = true;
     room.updatedAt = new Date().toISOString();
 
-    // If every participant in the room has locked in (and at least 1 player), kick off immediately!
+    // If all human participants have locked in, lock bots immediately and start the live race!
     const all = Object.values(room.participants);
-    if (all.length >= 1 && all.every((p) => p.locked)) {
+    const humans = all.filter((p) => !p.isBot);
+    if (humans.length >= 1 && humans.every((p) => p.locked)) {
+      this.lockBotPicksInRoom(room);
       await this.startRoomLiveRace(room, Date.now());
     }
 
@@ -2183,7 +2313,20 @@ class GameStore {
     const now = Date.now();
     const durationMs = TIMEFRAME_CONFIG[room.timeframe].durationMs;
 
+    // 1. Public 5-player party auto-fill & auto-start after 3.5s matchmaking window
+    if (
+      room.visibility === "public" &&
+      room.status === "lobby" &&
+      room.autoStartAt &&
+      now >= new Date(room.autoStartAt).getTime()
+    ) {
+      this.fillRoomToMaxWithBots(room);
+      await this.beginRoomPickingRound(room, room.timeframe);
+    }
+
+    // 2. Auto-pick & start race when 12s pick window expires
     if (room.status === "picking" && room.pickDeadlineAt && now >= new Date(room.pickDeadlineAt).getTime()) {
+      this.lockBotPicksInRoom(room);
       const universe = getUniverseForSource(room.priceSource);
       for (const p of Object.values(room.participants)) {
         if (!p.symbol) {
@@ -2200,6 +2343,7 @@ class GameStore {
       } satisfies DuelEventPayload);
     }
 
+    // 3. Live prices & settlement
     if (room.status === "live" && room.endsAt) {
       const endMs = new Date(room.endsAt).getTime();
       const evalMs = Math.min(now, endMs);
@@ -2230,7 +2374,7 @@ class GameStore {
 
       if (now >= endMs) {
         room.status = "settled";
-        // Award room points: Top 1 gets +3, Top 2 gets +2, Top 3 gets +1
+        // Award party points: Top 1 gets +3, Top 2 gets +2, Top 3 gets +1
         const ranked = [...active].sort((a, b) => (b.returnPct ?? -999) - (a.returnPct ?? -999));
         const rewards = [3, 2, 1];
         ranked.slice(0, 3).forEach((p, idx) => {
@@ -2263,7 +2407,7 @@ class GameStore {
     rawText: string
   ): { ok: true; message: RoomChatMessage } | { ok: false; error: string; status: number } {
     const room = this.rooms.get(slug.toLowerCase());
-    if (!room) return { ok: false, error: "Room not found.", status: 404 };
+    if (!room) return { ok: false, error: "Party not found.", status: 404 };
     const sender = this.state.players[playerId];
     if (!sender) return { ok: false, error: "Player not found.", status: 403 };
 
@@ -2318,6 +2462,8 @@ class GameStore {
     return {
       slug: room.slug,
       title: room.title,
+      visibility: room.visibility,
+      maxPlayers: room.maxPlayers,
       hostId: room.hostId,
       hostHandle: host?.handle ?? "Host",
       hostCountry: host?.countryCode ?? "US",
@@ -2326,6 +2472,7 @@ class GameStore {
       timeframe: room.timeframe,
       priceSource: room.priceSource,
       replayTapeLabel: room.status === "settled" ? getReplayTapeLabel(room.replayTapeId) : null,
+      autoStartAt: room.autoStartAt,
       pickDeadlineAt: room.pickDeadlineAt,
       startedAt: room.startedAt,
       endsAt: room.endsAt,

@@ -344,6 +344,8 @@ export interface ReactionEvent {
 
 export type ArenaRoomStatus = "lobby" | "picking" | "live" | "settled";
 
+export type ArenaRoomVisibility = "public" | "private";
+
 export interface ArenaRoomParticipant {
   playerId: string;
   handle: string;
@@ -356,6 +358,7 @@ export interface ArenaRoomParticipant {
   locked: boolean;
   roomPoints: number;
   isHost: boolean;
+  isBot?: boolean;
 }
 
 export interface RoomChatMessage {
@@ -371,6 +374,8 @@ export interface RoomChatMessage {
 export interface ArenaRoomView {
   slug: string;
   title: string;
+  visibility: ArenaRoomVisibility;
+  maxPlayers: number;
   hostId: string;
   hostHandle: string;
   hostCountry: string;
@@ -379,6 +384,7 @@ export interface ArenaRoomView {
   timeframe: "30s" | "1m";
   priceSource: PriceSource;
   replayTapeLabel: string | null;
+  autoStartAt: string | null;
   pickDeadlineAt: string | null;
   startedAt: string | null;
   endsAt: string | null;

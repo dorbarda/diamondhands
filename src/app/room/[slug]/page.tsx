@@ -8,15 +8,15 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const ogUrl = `/api/og?title=${encodeURIComponent("Join Live Arena Room")}&subtitle=${encodeURIComponent(`Battle traders live in room /room/${slug} — pick a ticker, call UP or DOWN, climb the room podium.`)}&tag=${encodeURIComponent("LIVE ARENA ROOM")}`;
+  const ogUrl = `/api/og?title=${encodeURIComponent("Join Party Duel")}&subtitle=${encodeURIComponent(`Battle up to 5 traders live in party /room/${slug} — pick a ticker, call UP or DOWN, take the podium.`)}&tag=${encodeURIComponent("PARTY DUEL")}`;
   return {
-    title: `Arena Room /${slug} — DiamondHands`,
+    title: `Party Duel /${slug} — DiamondHands`,
     description:
-      "Join a live multi-player stock & crypto picking room on DiamondHands. Zero sign-up.",
+      "Join a live 1–5 player stock & crypto Party Duel on DiamondHands. Zero sign-up.",
     openGraph: {
-      title: `Join Live Arena Room /${slug} — DiamondHands`,
+      title: `Join Party Duel /${slug} — DiamondHands`,
       description:
-        "Pick a ticker, call UP or DOWN, and race live against everyone in the room.",
+        "Pick a ticker, call UP or DOWN, and race live against up to 5 players.",
       images: [{ url: ogUrl, width: 1200, height: 630 }],
     },
   };

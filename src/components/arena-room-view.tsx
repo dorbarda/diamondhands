@@ -7,10 +7,13 @@ import {
   Check,
   Copy,
   Crown,
+  Globe,
   Loader2,
+  Lock,
   MessageCircle,
   Play,
   Send,
+  Sparkles,
   Users,
   WifiOff,
 } from "lucide-react";
@@ -48,7 +51,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
   const [startingRound, setStartingRound] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Moderated room chat
+  // Moderated party chat
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatError, setChatError] = useState<string | null>(null);
@@ -67,7 +70,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
         cache: "no-store",
       });
       if (!res.ok) {
-        setError("Arena room not found or expired.");
+        setError("Party duel not found or expired.");
         return;
       }
       const data = (await res.json()) as { room?: ArenaRoomView };
@@ -81,7 +84,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
     }
   }, [slug]);
 
-  // Auto-reconnecting SSE for room events
+  // Auto-reconnecting SSE for party events
   useEffect(() => {
     let active = true;
     let es: EventSource | null = null;
@@ -143,13 +146,17 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
     return () => clearInterval(id);
   }, [clockOffsetMs]);
 
-  // Poll live prices/leaderboard during picking & live rounds
+  // Poll during public lobby auto-start, picking, and live rounds
   useEffect(() => {
     if (!room) return;
-    if (room.status === "picking" || room.status === "live") {
+    const needsPoll =
+      (room.status === "lobby" && room.visibility === "public") ||
+      room.status === "picking" ||
+      room.status === "live";
+    if (needsPoll) {
       const id = setInterval(() => {
         void fetchRoom();
-      }, 1000);
+      }, 900);
       return () => clearInterval(id);
     }
   }, [room, fetchRoom]);
@@ -166,14 +173,14 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
     return getUniverseForSource(room.priceSource)[0]?.symbol ?? "NVDA";
   }, [selectedSymbol, room]);
 
-  const handleStartRound = async (tf: "30s" | "1m") => {
+  const handleStartRound = async (tf: "30s" | "1m", fillBots = false) => {
     if (startingRound) return;
     setStartingRound(true);
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(slug)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start", timeframe: tf }),
+        body: JSON.stringify({ action: "start", timeframe: tf, fillBots }),
       });
       const data = (await res.json()) as { room?: ArenaRoomView };
       if (data.room) {
@@ -265,7 +272,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
         <main className="flex flex-1 items-center justify-center">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--muted)]">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Joining live arena room...</span>
+            <span>Joining party duel...</span>
           </div>
         </main>
       </div>
@@ -273,16 +280,23 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
   }
 
   const badge = getPriceSourceBadge(room.priceSource);
+  const autoStartMs = room.autoStartAt ? new Date(room.autoStartAt).getTime() : 0;
   const pickDeadlineMs = room.pickDeadlineAt ? new Date(room.pickDeadlineAt).getTime() : 0;
   const endMs = room.endsAt ? new Date(room.endsAt).getTime() : 0;
+  const isPublic = room.visibility === "public";
+  const openSeats = Math.max(0, room.maxPlayers - room.participants.length);
+  const canStartRound = isPublic ? Boolean(room.myParticipant) : room.isHost;
+
   const timerLabel =
-    room.status === "picking"
-      ? `${Math.max(0, Math.ceil((pickDeadlineMs - nowMs) / 1000))}s PICK`
-      : room.status === "live"
-        ? formatSec(endMs - nowMs)
-        : room.status === "settled"
-          ? "ROUND FINAL"
-          : "LOBBY";
+    room.status === "lobby" && isPublic && autoStartMs > 0
+      ? `STARTING ${Math.max(0, Math.ceil((autoStartMs - nowMs) / 1000))}s`
+      : room.status === "picking"
+        ? `${Math.max(0, Math.ceil((pickDeadlineMs - nowMs) / 1000))}s PICK`
+        : room.status === "live"
+          ? formatSec(endMs - nowMs)
+          : room.status === "settled"
+            ? "ROUND FINAL"
+            : "PARTY LOBBY";
 
   return (
     <div className="relative z-10 flex min-h-dvh flex-col">
@@ -292,7 +306,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
         {reconnecting && (
           <div className="flex items-center justify-center gap-2 rounded-xl border border-[var(--accent-edge)] bg-[rgba(var(--accent-rgb),0.14)] px-3 py-1.5 text-xs font-bold">
             <WifiOff className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Reconnecting to arena room...</span>
+            <span>Reconnecting to party duel...</span>
           </div>
         )}
 
@@ -313,12 +327,25 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                   {room.title}
                 </h1>
                 <span className="ticker-pill">
-                  <Users className="mr-1 h-3 w-3" /> {room.participants.length} live
+                  {isPublic ? (
+                    <>
+                      <Globe className="mr-1 h-3 w-3 text-[var(--accent)]" /> Public Party
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="mr-1 h-3 w-3 text-[var(--accent)]" /> Private Party
+                    </>
+                  )}
                 </span>
-                <span className="ticker-pill">Round {room.round}</span>
+                <span id="party-seat-badge" className="ticker-pill">
+                  <Users className="mr-1 h-3 w-3" /> {room.participants.length}/{room.maxPlayers} players
+                </span>
+                {room.round > 0 && <span className="ticker-pill">Round {room.round}</span>}
               </div>
               <div className="mt-0.5 text-xs text-[var(--muted)]">
-                Hosted by {countryCodeToFlag(room.hostCountry)} {room.hostHandle} · {badge.shortLabel}
+                {isPublic
+                  ? `5-player global party · ${badge.shortLabel}`
+                  : `Hosted by ${countryCodeToFlag(room.hostCountry)} ${room.hostHandle} · 1–5 friends · ${badge.shortLabel}`}
               </div>
             </div>
           </div>
@@ -342,35 +369,67 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                 </>
               ) : (
                 <>
-                  <Copy className="h-3.5 w-3.5" /> Share Room Link
+                  <Copy className="h-3.5 w-3.5" /> Share Party Link
                 </>
               )}
             </button>
           </div>
         </div>
 
-        {/* Host Controls when in Lobby or Settled */}
-        {(room.status === "lobby" || room.status === "settled") && (
+        {/* Public Party Matchmaking Banner */}
+        {room.status === "lobby" && isPublic && (
+          <div
+            id="public-party-matching-banner"
+            className="tv-card animate-rise flex flex-wrap items-center justify-between gap-3 border-[var(--accent-edge)] p-4"
+          >
+            <div className="flex items-center gap-3">
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+              <div>
+                <div className="text-sm font-bold text-[var(--ink)]">
+                  Finding 5 players worldwide ({room.participants.length}/5 seated)...
+                </div>
+                <div className="text-xs text-[var(--muted)]">
+                  Round 1 blind pick starts automatically as soon as the table fills!
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              id="start-room-30s-btn"
+              disabled={startingRound}
+              onClick={() => void handleStartRound(room.timeframe, true)}
+              className="btn-coral btn-coral-sm"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>Start Now</span>
+            </button>
+          </div>
+        )}
+
+        {/* Private Party Lobby OR Post-Round Controls */}
+        {((room.status === "lobby" && !isPublic) || room.status === "settled") && (
           <div className="tv-card flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
               <div className="text-sm font-bold text-[var(--ink)]">
                 {room.status === "lobby"
-                  ? "Ready to drop the starting bell?"
+                  ? `Private Party (${room.participants.length}/${room.maxPlayers} seated)`
                   : `Round ${room.round} complete! ${room.replayTapeLabel ? `📼 ${room.replayTapeLabel}` : ""}`}
               </div>
               <div className="text-xs text-[var(--muted)]">
-                {room.isHost
-                  ? "Share the room link with friends or viewers, then start a synchronized round."
+                {canStartRound
+                  ? room.status === "lobby"
+                    ? "Share the party link with up to 4 friends, or launch right now with 1–5 players."
+                    : "Ready for the next round?"
                   : `Waiting for ${countryCodeToFlag(room.hostCountry)} ${room.hostHandle} to start the next round...`}
               </div>
             </div>
-            {room.isHost && (
+            {canStartRound && (
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   id="start-room-30s-btn"
                   disabled={startingRound}
-                  onClick={() => void handleStartRound("30s")}
+                  onClick={() => void handleStartRound("30s", false)}
                   className="btn-coral btn-coral-sm"
                 >
                   <Play className="h-3.5 w-3.5" />
@@ -380,11 +439,24 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                   type="button"
                   id="start-room-1m-btn"
                   disabled={startingRound}
-                  onClick={() => void handleStartRound("1m")}
+                  onClick={() => void handleStartRound("1m", false)}
                   className="pill-control !h-10 !px-3.5 !text-xs font-bold"
                 >
-                  Start 60s Round
+                  60s Round
                 </button>
+                {!isPublic && openSeats > 0 && (
+                  <button
+                    type="button"
+                    id="fill-party-bots-btn"
+                    disabled={startingRound}
+                    onClick={() => void handleStartRound(room.timeframe, true)}
+                    className="pill-control !h-10 !px-3.5 !text-xs font-bold"
+                    title="Fill remaining empty seats to 5 players and start immediately"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span>Fill to 5 &amp; Start</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -403,7 +475,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                   {room.myParticipant.direction === "up" ? "▲ LONG" : "▼ SHORT"}
                 </div>
                 <p className="mt-2 text-xs text-[var(--muted)]">
-                  Waiting for all traders in the room to lock in...
+                  Waiting for all players in the party to lock in...
                 </p>
               </div>
             ) : (
@@ -413,7 +485,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                     Blind Pick — Round {room.round} ({room.timeframe})
                   </h2>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    Hidden from everyone in the room until the starting bell rings!
+                    Hidden from everyone in the party until the starting bell rings!
                   </p>
                 </div>
                 <TickerPicker
@@ -435,16 +507,16 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
           </div>
         )}
 
-        {/* 2-Column Live Room Leaderboard + Moderated Room Chat */}
+        {/* 2-Column Live Party Leaderboard + Moderated Party Chat */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Live Room Standings */}
+          {/* Live Party Standings */}
           <section className="tv-card p-5 lg:col-span-7">
             <div className="flex items-center justify-between">
               <h2 className="section-heading m-0">
-                <span>Live Arena Standings</span>
+                <span>Party Standings</span>
               </h2>
               <span className="text-xs text-[var(--muted)]">
-                Top 3 earn +3 / +2 / +1 room pts
+                Top 3 earn +3 / +2 / +1 pts
               </span>
             </div>
 
@@ -453,10 +525,10 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                 <thead>
                   <tr className="border-b border-[var(--line)] text-[0.68rem] font-semibold uppercase tracking-wider text-[var(--muted)]">
                     <th className="py-2 pr-2">#</th>
-                    <th className="py-2 pr-3">Trader</th>
+                    <th className="py-2 pr-3">Player</th>
                     <th className="py-2 pr-3">Pick</th>
                     <th className="py-2 pr-3 text-right">Round P&amp;L</th>
-                    <th className="py-2 text-right">Room Pts</th>
+                    <th className="py-2 text-right">Pts</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--line)]">
@@ -479,7 +551,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                           <div className="flex items-center gap-1.5">
                             <span>{countryCodeToFlag(p.countryCode)}</span>
                             <span className="truncate">{p.handle}</span>
-                            {p.isHost && (
+                            {p.isHost && !isPublic && (
                               <span className="rounded bg-[rgba(var(--ink-rgb),0.08)] px-1.5 py-0.5 text-[10px] font-bold">
                                 HOST
                               </span>
@@ -526,17 +598,30 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                       </tr>
                     );
                   })}
+
+                  {/* Show open seats in lobby so 1–5 player capacity is crystal clear */}
+                  {room.status === "lobby" &&
+                    Array.from({ length: openSeats }, (_, i) => (
+                      <tr key={`open-${i}`} className="opacity-55">
+                        <td className="tabular py-2.5 pr-2 font-bold text-[var(--muted)]">
+                          {room.participants.length + i + 1}
+                        </td>
+                        <td className="py-2.5 pr-3 text-xs italic text-[var(--muted)]" colSpan={4}>
+                          {isPublic ? "Matching rival worldwide..." : "Open seat — share party link to invite"}
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
           </section>
 
-          {/* Moderated Room Chat */}
+          {/* Moderated Party Chat */}
           <section className="tv-card flex flex-col overflow-hidden lg:col-span-5">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-2.5">
               <div className="flex items-center gap-2 text-xs font-bold">
                 <MessageCircle className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>Room Chat</span>
+                <span>Party Chat</span>
               </div>
               <span className="text-[11px] text-[var(--muted)]">
                 Usernames &amp; flags only
@@ -549,7 +634,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
             >
               {messages.length === 0 ? (
                 <p className="my-auto text-center text-xs text-[var(--muted)]">
-                  Drop your ticker calls or cheer on the room!
+                  Drop your ticker calls or banter with the party!
                 </p>
               ) : (
                 messages.map((m) => (
@@ -573,7 +658,7 @@ export function ArenaRoomViewClient({ slug }: { slug: string }) {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 maxLength={180}
-                placeholder="Chat with the room..."
+                placeholder="Message the party..."
                 className="h-9 flex-1 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 text-xs text-[var(--ink)] outline-none focus:border-[var(--accent-edge)]"
               />
               <button
