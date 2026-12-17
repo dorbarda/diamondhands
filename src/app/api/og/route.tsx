@@ -46,6 +46,14 @@ export async function GET(request: Request) {
       const p1Path = buildSparkPath(result.sparkline, "p1", chartW, chartH, minVal, maxVal);
       const p2Path = buildSparkPath(result.sparkline, "p2", chartW, chartH, minVal, maxVal);
 
+      const tagText = `${result.timeframe.toUpperCase()} DUEL · ${spread} BPS SPREAD`;
+      const p1HeaderText = `${p1Flag} ${result.p1Handle}${p1Won ? " 🏆" : ""}`;
+      const p2HeaderText = `${p2Won ? "🏆 " : ""}${result.p2Handle} ${p2Flag}`;
+      const p1PickText = `${result.p1Symbol} ${p1Arrow}`;
+      const p2PickText = `${result.p2Symbol} ${p2Arrow}`;
+      const p1RetText = formatReturnPct(result.p1ReturnPct);
+      const p2RetText = formatReturnPct(result.p2ReturnPct);
+
       return new ImageResponse(
         (
           <div
@@ -79,12 +87,20 @@ export async function GET(request: Request) {
                 >
                   💎
                 </div>
-                <div style={{ fontSize: "32px", fontWeight: 800, letterSpacing: "-0.03em" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    fontSize: "32px",
+                    fontWeight: 800,
+                    letterSpacing: "-0.03em",
+                  }}
+                >
                   DiamondHands
                 </div>
               </div>
               <div
                 style={{
+                  display: "flex",
                   background: "#ffffff",
                   border: "2px solid #151513",
                   borderRadius: "12px",
@@ -94,7 +110,7 @@ export async function GET(request: Request) {
                   color: "#ff5a2f",
                 }}
               >
-                {result.timeframe.toUpperCase()} DUEL · {spread} BPS SPREAD
+                {tagText}
               </div>
             </div>
 
@@ -114,12 +130,12 @@ export async function GET(request: Request) {
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 {/* Player 1 */}
                 <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                  <div style={{ fontSize: "22px", fontWeight: 700, color: "#68655e" }}>
-                    {p1Flag} {result.p1Handle} {p1Won ? "🏆" : ""}
+                  <div style={{ display: "flex", fontSize: "22px", fontWeight: 700, color: "#68655e" }}>
+                    {p1HeaderText}
                   </div>
                   <div style={{ display: "flex", alignItems: "baseline", gap: "14px" }}>
                     <span style={{ fontSize: "46px", fontWeight: 900, letterSpacing: "-0.03em" }}>
-                      {result.p1Symbol} {p1Arrow}
+                      {p1PickText}
                     </span>
                     <span
                       style={{
@@ -128,7 +144,7 @@ export async function GET(request: Request) {
                         color: result.p1ReturnPct >= 0 ? "#0f8a52" : "#d6362c",
                       }}
                     >
-                      {formatReturnPct(result.p1ReturnPct)}
+                      {p1RetText}
                     </span>
                   </div>
                 </div>
@@ -160,9 +176,8 @@ export async function GET(request: Request) {
                     gap: "4px",
                   }}
                 >
-                  <div style={{ fontSize: "22px", fontWeight: 700, color: "#68655e" }}>
-                    {p2Won ? "🏆 " : ""}
-                    {result.p2Handle} {p2Flag}
+                  <div style={{ display: "flex", fontSize: "22px", fontWeight: 700, color: "#68655e" }}>
+                    {p2HeaderText}
                   </div>
                   <div style={{ display: "flex", alignItems: "baseline", gap: "14px" }}>
                     <span
@@ -172,10 +187,10 @@ export async function GET(request: Request) {
                         color: result.p2ReturnPct >= 0 ? "#0f8a52" : "#d6362c",
                       }}
                     >
-                      {formatReturnPct(result.p2ReturnPct)}
+                      {p2RetText}
                     </span>
                     <span style={{ fontSize: "46px", fontWeight: 900, letterSpacing: "-0.03em" }}>
-                      {result.p2Symbol} {p2Arrow}
+                      {p2PickText}
                     </span>
                   </div>
                 </div>
